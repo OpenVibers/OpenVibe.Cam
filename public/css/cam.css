@@ -331,6 +331,20 @@ html, body { margin: 0; background: var(--bg-primary, #0a0f1c); color: var(--tex
 .cm-doc-table td, .cm-doc-table th { white-space: normal; vertical-align: top; overflow-wrap: anywhere; }
 .cm-doc-table td:first-child, .cm-doc-table th:first-child { width: 1%; white-space: nowrap; }
 .cm-doc-table code { overflow-wrap: anywhere; }
+/* 11-28 (a phone sweep of every site): on a phone each row is a block, the name and its values on one line and what it
+   does under them. Three columns across 360 px broke the values and a heading inside words ("envir / onmen / t",
+   "VALU / ES"). The headings stay for screen readers. */
+@media (max-width: 560px) {
+  .cm-doc-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .cm-doc-table, .cm-doc-table tbody { display: block; width: 100%; }
+  .cm-doc-table tr { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; align-items: baseline; padding: 12px 14px; border-bottom: 1px solid var(--border, #1f2d47); }
+  .cm-doc-table tr:last-child { border-bottom: 0; }
+  .cm-doc-table td, .cm-doc-table td:first-child { display: block; width: auto; padding: 0; border: 0; white-space: normal; overflow-wrap: break-word; }
+  .cm-doc-table td:first-child { font-weight: 650; }
+  .cm-doc-table td:nth-child(2) { color: var(--text-secondary, #96a7c2); }
+  .cm-doc-table td:nth-child(3) { grid-column: 1 / -1; }
+  .cm-doc-table code { overflow-wrap: break-word; }
+}
 .cm-embed-demo { max-width: 660px; margin: 18px 0 8px; }
 .cm-embed-demo .cm-photos { margin-top: 10px; }
 
