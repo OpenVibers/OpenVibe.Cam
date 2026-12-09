@@ -205,7 +205,7 @@ function app({ signedIn = false, photos = [], studioUrl = 'https://openvibe.stud
 <canvas data-cm-canvas hidden></canvas>
 <div class="cm-grid-overlay" data-cm-grid hidden aria-hidden="true"></div>
 <div class="cm-flash" data-cm-flash aria-hidden="true"></div>
-<div class="cm-count" data-cm-count aria-hidden="true"></div>
+<div class="cm-countdown" data-cm-count aria-hidden="true"></div>
 <div class="cm-mode-say" data-cm-mode-say aria-hidden="true"></div>
 <div class="cm-live" data-cm-live hidden>
 <img class="cm-live-frame" data-cm-live-frame alt="" hidden>
