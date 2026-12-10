@@ -360,3 +360,10 @@ html, body { margin: 0; background: var(--bg-primary, #0a0f1c); color: var(--tex
 .cm-build-copy:hover { border-color: var(--accent, #00c7d2); }
 /* Design rule 201: the intro is one line on a computer, at most two on a phone. */
 /* Intros are never clamped on a phone: they wrap (design rule never-hide-content; UI notes #274, #153, 12-09). */
+/* A finger's targets (12-09, UI note #426, Codex's 360 px walk: the code sample's Copy hit at 58 x 32 and the header
+   rows' Sign in / Your cameras link at 64 x 16). */
+@media (pointer: coarse) {
+    /* Drawn as before (taller, it would cover the code's first line); its hit area is 44 px (7 px from inside its border). */
+    .cm-build-copy::after { content: ""; position: absolute; inset: -7px -4px; }
+    .cm-head-row .cm-more { display: inline-flex; align-items: center; min-height: 44px; }
+}
