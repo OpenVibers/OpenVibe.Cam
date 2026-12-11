@@ -194,7 +194,11 @@
     // Shared capture primitives for a site's in-place studio. Nothing requests permission until open() is called.
     var core = Object.freeze({
         devices: function () {
-            return loadCapture().then(function (c) { return c.devices(); }, function () { return win.navigator.mediaDevices.enumerateDevices(); });
+            return loadCapture().then(function (c) { return c.devices(); }, function () {
+                // An app's built-in browser or an old WebView has no camera API (12-11): no devices, not a throw.
+                var md = win.navigator.mediaDevices;
+                return md && typeof md.enumerateDevices === 'function' ? md.enumerateDevices() : [];
+            });
         },
         constraints: function (o) {
             if (capture && typeof capture.part === 'function') return capture.part('constraints')(o || {});
