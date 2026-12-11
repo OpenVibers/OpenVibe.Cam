@@ -134,6 +134,25 @@ async function createApp(opts = {}) {
 
     // ── Static assets (content-hashed ?v= → immutable) ──────
     app.use('/shared', require('openvibe-shared/serve').handler());
+    // Every kit Cam ever published stays at its own ?v= (12-11: Cam #295 changed cam-kit.js and every site that pinned
+    // the old sha384 (Video's Record, the SDK's ov.cam) had its browser refuse the new file). ?v= is the file's sha384,
+    // first twelve characters; public/embed/kits/ keeps each one (scripts/archive-cam-kit.js, test/cam-kit-versions).
+    // A pinned site keeps its kit until it moves; a ?v= that is not kept gets today's kit, as before.
+    const KITS_DIR = path.join(PUBLIC_DIR, 'embed', 'kits');
+    app.get('/embed/cam-kit.js', (req, res, next) => {
+        const v = String((req.query && req.query.v) || '');
+        if (!/^[A-Za-z0-9+/ _-]{12}$/.test(v)) return next();
+        const file = path.join(KITS_DIR, `cam-kit.${v.replace(/[+ ]/g, '-').replace(/\//g, '_')}.js`);
+        if (!file.startsWith(KITS_DIR + path.sep)) return next();
+        require('fs').readFile(file, (err, data) => {
+            if (err) return next();
+            res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+            res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+            res.setHeader('Access-Control-Allow-Origin', '*');
+            res.send(data);
+        });
+    });
     app.use(express.static(PUBLIC_DIR, {
         index: false, redirect: false,
         setHeaders(res, filePath) {
