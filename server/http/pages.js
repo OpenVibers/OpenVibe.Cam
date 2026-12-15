@@ -21,7 +21,7 @@ const seo = require('openvibe-shared/seo');
 const { asyncRouter } = require('./router');
 const { createDiscoveryRoutes, homeJsonLd } = require('./discovery');
 const { sameOrigin } = require('./principal');
-const { pairCamera, resolveViewer } = require('../cameras');
+const { pairCamera, ownSlot, resolveViewer } = require('../cameras');
 const { html, raw } = require('../render/html');
 const { send } = require('../render/layout');
 const views = require('../views');
@@ -63,13 +63,14 @@ function createPageRoutes(ctx) {
 
     // ── My cameras ───────────────────────────────────────────
     async function renderMy(req, res, { problem = null, status = 200 } = {}) {
-        const [list, photos, stills, counts] = await Promise.all([
+        const [list, photos, stills, counts, slots] = await Promise.all([
             cameras.camerasOf(req.viewer.subject), cameras.photosOf(req.viewer.subject), cameras.stillsOf(req.viewer.subject), cameras.countsFor(req.viewer.subject),
+            mySlots(req),
         ]);
         return page(req, res, {
             title: 'My cameras',
             description: 'Pair a camera you own, grant one viewer for a week, and revoke it at once.',
-            body: raw(views.my({ viewer: req.viewer, cameras: list, photos, stills, counts, problem, studioUrl: config.studioUrl })),
+            body: raw(views.my({ viewer: req.viewer, cameras: list, photos, stills, counts, slots, problem, studioUrl: config.studioUrl })),
         }, status);
     }
 
@@ -92,16 +93,20 @@ function createPageRoutes(ctx) {
         return row;
     }
 
+    // The signed-in person's own Live stream slots for the pickers; null when Live did not answer.
+    async function mySlots(req) {
+        try { return await upstreams.channelSlots(req.viewer.username); } catch { return null; }
+    }
+
     async function renderCamera(req, res, row, { problem = null, status = 200 } = {}) {
-        const grants = await cameras.grantsOf(row.id, req.viewer.subject);
-        const wall = await cameras.wall(row.id, req.viewer.subject);
+        const [grants, wall, slots] = await Promise.all([cameras.grantsOf(row.id, req.viewer.subject), cameras.wall(row.id, req.viewer.subject), mySlots(req)]);
         const camera = cameras.wireCamera(row);
         return page(req, res, {
             title: camera.name,
             description: `Manage ${camera.name}: its slot, its viewers and its wall.`,
             body: raw(views.camera({
                 camera, grants: grants.ok ? grants.grants : [], photos: wall ? wall.photos : [],
-                frameUrl: views.frameUrl(config, camera), problem, studioUrl: config.studioUrl,
+                frameUrl: views.frameUrl(config, camera), slots, problem, studioUrl: config.studioUrl,
             })),
         }, status);
     }
@@ -122,7 +127,13 @@ function createPageRoutes(ctx) {
         if (!sameOrigin(req, config.baseUrl)) return notFromHere(req, res);
         const row = await ownerCamera(req, res);
         if (!row) return notFound(req, res);
-        const out = await cameras.patchCamera(row.id, req.viewer.subject, req.body || {});
+        const body = { ...(req.body || {}) };
+        if (body.slot != null && body.slot !== '') {
+            const own = await ownSlot({ upstreams, principal: { subject: req.viewer.subject, username: req.viewer.username }, slot: body.slot });
+            if (!own.ok) return renderCamera(req, res, row, { problem: own.message, status: own.status || 400 });
+            body.slot = own.slot;
+        }
+        const out = await cameras.patchCamera(row.id, req.viewer.subject, body);
         if (!out.ok) return renderCamera(req, res, row, { problem: out.message, status: out.status || 400 });
         return res.redirect(303, `/my/cameras/${encodeURIComponent(row.id)}`);
     });

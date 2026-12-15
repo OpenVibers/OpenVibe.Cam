@@ -6,6 +6,7 @@
  *
  *   GET  /api/streams           who is live now (the camera app's Live mode)
  *   GET  /api/streams/:id       a stream with its channel (ownership check)
+ *   GET  /api/streams/channel/:name   a channel's own stream slots (the pairing picker and its check)
  *   GET  /live/:sel/frame.jpg   a JPEG frame; state.frames[sel] = { status: 404 } makes it offline
  *   POST /api/v1/images         Pics upload; records the person's token and returns a slug and links
  *
@@ -15,6 +16,13 @@
 const http = require('http');
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
+
+// Each channel's own stream slots (Live's /api/streams/channel/:name managed_streams). Both have an "irl": a slug is
+// unique only within a channel.
+const DEFAULT_SLOTS = {
+    alice: [{ id: 77, slug: 'whip', title: 'Alice live' }, { id: 79, slug: 'irl', title: 'Out and about' }],
+    bob: [{ id: 88, slug: 'bob-cam', title: 'Bob offline' }, { id: 89, slug: 'irl', title: 'Bob outside' }],
+};
 
 const DEFAULT_STREAMS = {
     1234: { id: 1234, managed_stream_id: 77, managed_stream_slug: 'whip', is_live: true, username: 'alice', title: 'Alice live', channel: { username: 'alice' } },
@@ -47,6 +55,7 @@ function listen(handler) {
 async function startUpstreams() {
     const state = {
         streams: JSON.parse(JSON.stringify(DEFAULT_STREAMS)),
+        slots: JSON.parse(JSON.stringify(DEFAULT_SLOTS)),
         frames: {},
         pics: { status: 201 },
         uploads: [],
@@ -62,6 +71,12 @@ async function startUpstreams() {
         // Live's public list: who is live now (the camera app's Live mode).
         if (p === '/api/streams' && req.method === 'GET') return json(200, { streams: Object.values(state.streams).filter((s) => s.is_live), agents: [] });
 
+        const channel = p.match(/^\/api\/streams\/channel\/([^/]+)$/);
+        if (channel && req.method === 'GET') {
+            const slots = state.slots[decodeURIComponent(channel[1]).toLowerCase()];
+            if (!slots) return json(404, { error: 'Channel not found' });
+            return json(200, { channel: { id: 1 }, managed_streams: slots.map((x) => ({ ...x, user_id: 1, channel_id: 1 })), streams: [] });
+        }
         const stream = p.match(/^\/api\/streams\/(\d+)$/);
         if (stream) {
             const row = state.streams[stream[1]];

@@ -57,7 +57,7 @@ function jsonLd(html) {
             const mine = await t.get('/my', { as: alice });
             assert.strictEqual(mine.status, 200);
             assert.strictEqual(mine.headers.get('cache-control'), 'private, no-store');
-            for (const marker of ['id="cm-my"', 'id="cm-pair"', 'action="/my/cameras"', 'name="stream_id"', 'id="cm-cameras"', 'id="cm-photos"', 'id="cm-stills"']) assert.ok(mine.text.includes(marker), marker);
+            for (const marker of ['id="cm-my"', 'id="cm-pair"', 'action="/my/cameras"', '<select name="slot">', '<option value="77">whip · Alice live</option>', 'id="cm-cameras"', 'id="cm-photos"', 'id="cm-stills"']) assert.ok(mine.text.includes(marker), marker);
         });
 
         await check('the pair form creates a camera and redirects to its owner page', async () => {
@@ -66,14 +66,14 @@ function jsonLd(html) {
             assert.match(r.headers.get('location'), /^\/my\/cameras\/cam_/);
             camera = (await t.get('/api/v1/cameras', { as: alice })).json().cameras[0];
             assert.strictEqual(camera.name, 'Front door');
-            assert.strictEqual(camera.slot, 'whip');
+            assert.strictEqual(camera.slot, '77');
         });
 
         await check('the owner page shows the frame, the edit form and the grant form; a stranger gets 404', async () => {
             const r = await t.get(`/my/cameras/${camera.id}`, { as: alice });
             assert.strictEqual(r.status, 200);
             assert.strictEqual(r.headers.get('cache-control'), 'private, no-store');
-            for (const marker of ['id="cm-camera-owner"', 'id="cm-edit"', 'id="cm-grants"', `action="/my/cameras/${camera.id}/grants"`, `action="/my/cameras/${camera.id}/delete"`, '/live/whip/frame.jpg']) assert.ok(r.text.includes(marker), marker);
+            for (const marker of ['id="cm-camera-owner"', 'id="cm-edit"', 'id="cm-grants"', `action="/my/cameras/${camera.id}/grants"`, `action="/my/cameras/${camera.id}/delete"`, '/live/77/frame.jpg']) assert.ok(r.text.includes(marker), marker);
             assert.strictEqual((await t.get(`/my/cameras/${camera.id}`, { as: carol })).status, 404);
         });
 
@@ -85,7 +85,7 @@ function jsonLd(html) {
             const wall = await t.get(`/w/${camera.id}`, { as: bob });
             assert.strictEqual(wall.status, 200);
             assert.strictEqual(wall.headers.get('cache-control'), 'private, no-store');
-            for (const marker of ['id="cm-wall"', 'id="cm-wall-frame"', 'Shared by @alice', '/live/whip/frame.jpg', 'id="cm-wall-photos"']) assert.ok(wall.text.includes(marker), marker);
+            for (const marker of ['id="cm-wall"', 'id="cm-wall-frame"', 'Shared by @alice', '/live/77/frame.jpg', 'id="cm-wall-photos"']) assert.ok(wall.text.includes(marker), marker);
             assert.strictEqual((await t.get(`/w/${camera.id}`, { as: carol })).status, 404);
             assert.strictEqual((await t.get(`/w/${camera.id}`)).status, 401);
         });

@@ -1,7 +1,8 @@
 'use strict';
 /**
  * Pairing: a camera is a person's, a Live stream id is read from Live and must be on the caller's channel, the
- * slot defaults to the stream's managed slot, and only the owner can read, change or unpair it.
+ * slot defaults to the stream's managed slot (stored by number), a slot must be one of the caller's own, and only the
+ * owner can read, change or unpair it.
  */
 const assert = require('assert');
 const { boot, check, done } = require('./helpers/boot');
@@ -30,8 +31,8 @@ const { boot, check, done } = require('./helpers/boot');
             assert.strictEqual(r.status, 201, r.text);
             const c = r.json();
             assert.strictEqual(c.stream_id, 1234);
-            assert.strictEqual(c.slot, 'whip');
-            assert.match(c.frame_url, /\/live\/whip\/frame\.jpg\?w=640$/);
+            assert.strictEqual(c.slot, '77', 'the slot by number: a slug is unique only within a channel');
+            assert.match(c.frame_url, /\/live\/77\/frame\.jpg\?w=640$/);
             assert.ok(t.upstreams.requestsFor('/api/streams/1234').length >= 1);
         });
 
@@ -42,6 +43,21 @@ const { boot, check, done } = require('./helpers/boot');
             const missing = await t.get('/api/v1/cameras', { as: alice, json: { name: 'Nowhere', stream_id: 9999 } });
             assert.strictEqual(missing.status, 404);
             assert.strictEqual(missing.json().code, 'cam.stream_not_found');
+        });
+
+        await check('a slot must be one of the caller\'s own; an own slug is stored by its number (12-15)', async () => {
+            for (const slot of ['88', 'bob-cam', '@bob', '4242']) {
+                const r = await t.get('/api/v1/cameras', { as: alice, json: { name: 'Not mine', slot } });
+                assert.strictEqual(r.status, 403, `${slot}: ${r.text}`);
+                assert.strictEqual(r.json().code, 'cam.not_your_slot');
+            }
+            const irl = await t.get('/api/v1/cameras', { as: alice, json: { name: 'Walkabout', slot: 'irl' } });
+            assert.strictEqual(irl.status, 201, irl.text);
+            assert.strictEqual(irl.json().slot, '79', 'her own irl, never bob\'s');
+            const self = await t.get('/api/v1/cameras', { as: alice, json: { name: 'Any of mine', slot: '@Alice' } });
+            assert.strictEqual(self.json().slot, '@alice');
+            for (const id of [irl.json().id, self.json().id]) assert.strictEqual((await t.get(`/api/v1/cameras/${id}`, { as: alice, method: 'DELETE' })).status, 204);
+            assert.ok(t.upstreams.requestsFor('/api/streams/channel/alice').length >= 1);
         });
 
         await check('a name, a source and a slot are validated; a repeated stream is a 409', async () => {
@@ -72,6 +88,8 @@ const { boot, check, done } = require('./helpers/boot');
             assert.strictEqual(r.json().name, 'Porch');
             assert.strictEqual(r.json().status, 'offline');
             assert.strictEqual(r.json().slot, '@alice');
+            const theirs = await t.get(`/api/v1/cameras/${camera.id}`, { as: alice, method: 'PATCH', json: { slot: '89' } });
+            assert.strictEqual(theirs.status, 403, 'an edit cannot point a camera at someone else\'s stream either');
             const no = await t.get(`/api/v1/cameras/${camera.id}`, { as: bob, method: 'PATCH', json: { name: 'Stolen' } });
             assert.strictEqual(no.status, 404);
             const unknown = await t.get(`/api/v1/cameras/${camera.id}`, { as: alice, method: 'PATCH', json: { owner: bob.subject } });
