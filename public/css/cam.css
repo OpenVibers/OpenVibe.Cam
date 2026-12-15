@@ -79,8 +79,19 @@ html, body { margin: 0; background: var(--bg-primary, #0a0f1c); color: var(--tex
 .cm-wall-preview { margin-top: 18px; padding: 16px; border: 1px dashed var(--border, #1f2d47); border-radius: 18px; }
 
 /* Rules, steps and the viewers table */
-.cm-rules { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
-.cm-rules li { padding: 14px 16px; border-radius: 14px; border: 1px solid var(--border, #1f2d47); background: var(--bg-card, #0f1729); line-height: 1.5; }
+/* The privacy rules (12-15, the owner: "IMPROVE AND ADJUST SPACING/POSITIONING/SIZING/PADDING"): in the network's section
+   shell (sc-sec) like the Questions above, the heading 16 px over the cards, and each card its glyph, its name on its own
+   line and the sentence, with room around them. */
+.cm-rules-sec .cm-head-row { align-items: center; margin-bottom: 16px; }
+.cm-rules-sec .cm-head-row h2 { margin: 0; display: flex; align-items: center; gap: 12px; }
+.cm-rules { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); }
+.cm-rules li { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; row-gap: 4px; align-content: start;
+    padding: 18px 20px; border-radius: 16px; border: 1px solid var(--border, #1f2d47); background: var(--bg-card, #0f1729); line-height: 1.5; }
+.cm-rule-ic { grid-row: 1 / span 2; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px;
+    color: var(--accent, #2dd4bf); background: color-mix(in srgb, var(--accent, #2dd4bf) 14%, transparent); }
+.cm-rule-ic svg { width: 20px; height: 20px; }
+.cm-rules li strong { font-size: 1rem; line-height: 1.3; text-wrap: balance; }
+.cm-rule-d { color: var(--text-secondary, #a8b3c4); font-size: .92rem; text-wrap: pretty; }
 .cm-steps { margin: 12px 0 0; padding-left: 1.3em; display: grid; gap: 8px; line-height: 1.55; }
 .cm-steps li::marker { color: var(--room-strong); font-weight: 800; }
 .cm-table-wrap { overflow-x: auto; margin-top: 10px; border: 1px solid var(--border, #1f2d47); border-radius: 14px; }

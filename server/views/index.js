@@ -167,13 +167,19 @@ function home({ signedIn = false } = {}) {
             ],
         },
     });
-    const live = `<section class="cm-section" id="cm-rules" aria-labelledby="cm-rules-h">
-<div class="cm-head-row"><h2 id="cm-rules-h">The privacy rules, up front</h2>${signedIn ? '<a class="cm-more" href="/my">Your cameras' + kit.icon('chevron') + '</a>' : '<a class="cm-more" href="/auth/login?next=%2Fmy">Sign in' + kit.icon('chevron') + '</a>'}</div>
+    // The privacy rules (12-15, the owner: "IMPROVE AND ADJUST SPACING/POSITIONING/SIZING/PADDING"): the network's section
+    // shell (sc-sec: the width, the line above and the heading's room the Questions above have), and each rule a card that
+    // leads with its glyph, says its name on its own line, then the sentence.
+    const RULES = [
+        ['lock', 'Private by default', 'A paired camera has no public page. A grant is the only way in.'],
+        ['hourglass', 'A grant is a person and an expiry', 'Seven days by default, ninety at most. Revoking it refuses the next request.'],
+        ['eye-off', 'No face recognition', 'Nothing identifies anyone; effects never leave your device.'],
+        ['ban', "Nothing public without its owner's grant", 'v1 has no camera directory, no timelapse and no public wall.'],
+    ];
+    const live = `<section class="sc-sec cm-rules-sec" id="cm-rules" aria-labelledby="cm-rules-h">
+<div class="sc-head-row cm-head-row"><h2 id="cm-rules-h"><span class="sc-h-ic" aria-hidden="true">${kit.icon('shield')}</span><span>The privacy rules, up front</span></h2>${signedIn ? '<a class="cm-more" href="/my">Your cameras' + kit.icon('chevron') + '</a>' : '<a class="cm-more" href="/auth/login?next=%2Fmy">Sign in' + kit.icon('chevron') + '</a>'}</div>
 <ul class="cm-rules">
-<li><strong>Private by default.</strong> A paired camera has no public page. A grant is the only way in.</li>
-<li><strong>A grant is a person and an expiry.</strong> Seven days by default, ninety at most. Revoking it refuses the next request.</li>
-<li><strong>No face recognition.</strong> Nothing identifies anyone; effects never leave your device.</li>
-<li><strong>Nothing public without its owner's grant.</strong> v1 has no camera directory, no timelapse and no public wall.</li>
+${RULES.map(([ic, t, d]) => `<li><span class="cm-rule-ic" aria-hidden="true">${kit.icon(ic)}</span><strong>${esc(t)}</strong><span class="cm-rule-d">${esc(d)}</span></li>`).join('\n')}
 </ul>
 </section>`;
     return `<div class="cm-wrap cm-home" id="cm-home">${room}${live}</div>`;
