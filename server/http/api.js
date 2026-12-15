@@ -31,7 +31,7 @@ const express = require('express');
 const { http } = require('openvibe-contracts');
 const { asyncRouter } = require('./router');
 const { sameOrigin } = require('./principal');
-const { pairCamera, resolveViewer } = require('../cameras');
+const { pairCamera, ownSlot, resolveViewer } = require('../cameras');
 const { frameUrl } = require('../views');
 
 function createApi(ctx) {
@@ -153,7 +153,13 @@ function createApi(ctx) {
     r.patch('/cameras/:id', requirePerson, async (req, res) => {
         const row = await ownCamera(req, res);
         if (!row) return undefined;
-        const out = await cameras.patchCamera(row.id, req.principal.subject, req.body || {});
+        const body = { ...(req.body || {}) };
+        if (body.slot != null && body.slot !== '') {
+            const own = await ownSlot({ upstreams, principal: req.principal, slot: body.slot });
+            if (!own.ok) return problem(res, own.status, own.code, own.message);
+            body.slot = own.slot;
+        }
+        const out = await cameras.patchCamera(row.id, req.principal.subject, body);
         if (!out.ok) return problem(res, out.status, out.code, out.message);
         return res.json({ ...out.camera, frame_url: frameUrl(config, out.camera) });
     });

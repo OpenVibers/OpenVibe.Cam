@@ -71,6 +71,34 @@ function createUpstreams({ config, fetchImpl = globalThis.fetch, log = console }
         return data.stream;
     }
 
+    /**
+     * A channel's own Live stream slots, from Live's public channel answer: [{ id, slug, title }]. A slot's number is
+     * unique across Live and never changes; a slug like "irl" is unique only within its channel (every streamer can
+     * have an "irl"), so a camera is paired to the number. Cached a minute per name; [] for a name with no channel.
+     */
+    const slotCache = new Map();
+    async function channelSlots(username) {
+        const name = String(username || '').trim().replace(/^@/, '');
+        if (!USERNAME_RE.test(name)) return [];
+        const key = name.toLowerCase();
+        const hit = slotCache.get(key);
+        if (hit && hit.until > Date.now()) return hit.slots;
+        const res = await call(`${base(live)}/api/streams/channel/${encodeURIComponent(name)}`);
+        if (res.status === 404) return [];
+        if (!res.ok) throw new UpstreamError('cam.live.unavailable', `OpenVibe.Live answered ${res.status}`);
+        const data = await res.json().catch(() => null);
+        const rows = data && Array.isArray(data.managed_streams) ? data.managed_streams : [];
+        const slots = [];
+        for (const r of rows) {
+            const id = Number(r && r.id);
+            if (!Number.isSafeInteger(id) || id <= 0) continue;
+            slots.push({ id, slug: r.slug ? String(r.slug).slice(0, 80) : null, title: r.title ? String(r.title).slice(0, 140) : '' });
+        }
+        if (slotCache.size > 500) slotCache.clear();
+        slotCache.set(key, { slots, until: Date.now() + 60000 });
+        return slots;
+    }
+
     /** Media's live frame. Only image/jpeg is returned; an offline card or an HTML error is never a picture. */
     async function liveFrame({ slot, w, maxBytes }) {
         const sel = String(slot || '');
@@ -227,7 +255,7 @@ function createUpstreams({ config, fetchImpl = globalThis.fetch, log = console }
         return { sent: !data.skipped, notification_id: data.notification ? data.notification.id : null };
     }
 
-    return { liveStream, liveNow, liveFrame, picsUpload, resolveUsername, vision: visionApi, pushNotification, UpstreamError, base };
+    return { liveStream, channelSlots, liveNow, liveFrame, picsUpload, resolveUsername, vision: visionApi, pushNotification, UpstreamError, base };
 }
 
 module.exports = { createUpstreams, UpstreamError, USERNAME_RE };

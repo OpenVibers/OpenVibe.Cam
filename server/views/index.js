@@ -31,6 +31,30 @@ const sourceLabel = (s) => esc(SOURCE_LABEL[s] || s);
 const statusBadge = (s) => `<span class="cm-status cm-status-${esc(s)}">${esc(STATUS_LABEL[s] || s)}</span>`;
 const day = (iso) => esc(String(iso || '').slice(0, 10));
 
+// A camera's Live stream in words: the slot's slug and title when it is one of the person's own, "whichever of your
+// streams is live" for @name, else its number.
+function slotName(slot, slots) {
+    if (!slot) return '';
+    if (String(slot).startsWith('@')) return 'whichever of your streams is live';
+    const hit = Array.isArray(slots) ? slots.find((x) => String(x.id) === String(slot)) : null;
+    if (!hit) return `stream ${esc(slot)}`;
+    return `${esc(hit.slug || `stream ${hit.id}`)}${hit.title ? ` · ${esc(hit.title)}` : ''}`;
+}
+
+// The person's own Live streams as one choice (12-15, the owner: a typed stream id and a typed slug could name someone
+// else's stream; a slug is unique only within a channel). Stored by the slot's number, checked again by the server.
+// null: Live did not answer, so nothing is offered and the camera keeps what it has.
+function slotPicker(slots, current, username) {
+    if (slots === null) return '<p class="cm-fine">OpenVibe.Live did not answer, so your streams cannot be listed just now. Choose one later on the camera\'s page.</p>';
+    if (!slots.length) return '<p class="cm-fine">You have no Live streams yet. Make one on <a href="https://openvibe.live/broadcast">Go live</a>, then choose it here.</p>';
+    const cur = String(current || '');
+    const opt = (v, label) => `<option value="${esc(v)}"${cur === String(v) ? ' selected' : ''}>${label}</option>`;
+    const opts = [opt('', 'Not on Live')];
+    if (username) opts.push(opt(`@${username}`, 'Whichever of my streams is live'));
+    for (const x of slots) opts.push(opt(x.id, `${esc(x.slug || `Stream ${x.id}`)}${x.title ? ` · ${esc(x.title)}` : ''}`));
+    return `<label class="cm-field"><span>Which of your Live streams? (optional)</span><select name="slot">${opts.join('')}</select></label>`;
+}
+
 function frameUrl(config, camera) {
     if (!camera || !camera.slot) return null;
     return `${String(config.upstreams.media).replace(/\/+$/, '')}/live/${encodeURIComponent(camera.slot)}/frame.jpg?w=640`;
@@ -109,11 +133,11 @@ function stillCard(s) {
 </li>`;
 }
 
-function cameraCard(c) {
+function cameraCard(c, slots) {
     return `<li class="cm-camera-card" data-camera="${esc(c.id)}">
 <a class="cm-camera-link" href="/my/cameras/${esc(c.id)}">
 <span class="cm-camera-name">${esc(c.name)}</span>
-<span class="cm-camera-meta">${sourceLabel(c.source)} · ${statusBadge(c.status)}${c.slot ? ` · <code>${esc(c.slot)}</code>` : ' · no live slot yet'}</span>
+<span class="cm-camera-meta">${sourceLabel(c.source)} · ${statusBadge(c.status)}${c.slot ? ` · ${slotName(c.slot, slots)}` : ' · not on Live'}</span>
 <span class="cm-camera-grants">${Number(c.active_grants) || 0} ${Number(c.active_grants) === 1 ? 'viewer' : 'viewers'}</span>
 </a></li>`;
 }
@@ -258,7 +282,7 @@ ${signedIn ? (photos.length ? `<ul class="cm-photos">${photos.map((p) => photoCa
 </div>`;
 }
 
-function my({ viewer, cameras = [], photos = [], stills = [], counts = {}, problem = null, studioUrl = null } = {}) {
+function my({ viewer, cameras = [], photos = [], stills = [], counts = {}, slots = [], problem = null, studioUrl = null } = {}) {
     return `<div class="cm-wrap" id="cm-my">
 <header class="cm-page-h"><p class="cm-kicker">My cameras</p><h1>Your cameras, your viewers</h1>
 <p class="cm-lede">Pair a camera you own. Its wall is private; a viewer sees it only while the grant you gave is active. ${Number(counts.cameras) || cameras.length} ${Number(counts.cameras) === 1 ? 'camera' : 'cameras'}, ${Number(counts.photos) || photos.length} ${Number(counts.photos) === 1 ? 'photo' : 'photos'}, ${Number(counts.stills) || stills.length} ${Number(counts.stills) === 1 ? 'still' : 'stills'}.</p></header>
@@ -269,17 +293,16 @@ ${problem ? `<p class="cm-note is-bad" role="alert">${esc(problem)}</p>` : ''}
 <form class="cm-form cm-card" method="post" action="/my/cameras">
 <label class="cm-field"><span>Name</span><input name="name" type="text" maxlength="80" required placeholder="Front door"></label>
 <label class="cm-field"><span>What is it?</span><select name="source"><option value="phone">An old phone</option><option value="browser">A browser</option><option value="pi">A Pi</option><option value="ip">An IP camera</option></select></label>
-<label class="cm-field"><span>Live stream id (optional)</span><input name="stream_id" type="number" min="1" step="1" inputmode="numeric" placeholder="1234"></label>
-<label class="cm-field"><span>Live slot, slug or @username (optional)</span><input name="slot" type="text" maxlength="80" placeholder="whip or @ada"></label>
+${slotPicker(slots, '', viewer && viewer.username)}
 <label class="cm-field"><span>Note (only you see it)</span><textarea name="notes" rows="2" maxlength="500"></textarea></label>
 <button class="cm-btn" type="submit">Pair the camera</button>
-<p class="cm-fine">A stream id is checked against OpenVibe.Live and must be a stream on your own channel. The slot is what OpenVibe.Media's frame endpoint reads.</p>
+<p class="cm-fine">Only your own streams are listed. The camera follows that stream every time you go live on it.</p>
 </form>
 </section>
 
 <section class="cm-section" id="cm-cameras" aria-labelledby="cm-cameras-h">
 <div class="cm-head-row"><h2 id="cm-cameras-h">Paired</h2><span class="cm-count">${cameras.length}</span></div>
-${cameras.length ? `<ul class="cm-cameras">${cameras.map(cameraCard).join('')}</ul>` : empty('No camera is paired yet. An old phone is the fastest one: pair it, then grant one viewer.', '#cm-pair', 'Pair one above')}
+${cameras.length ? `<ul class="cm-cameras">${cameras.map((c) => cameraCard(c, slots)).join('')}</ul>` : empty('No camera is paired yet. An old phone is the fastest one: pair it, then grant one viewer.', '#cm-pair', 'Pair one above')}
 </section>
 
 <section class="cm-section" id="cm-photos" aria-labelledby="cm-photos-h">
@@ -294,15 +317,15 @@ ${stills.length ? `<ul class="cm-stills">${stills.map(stillCard).join('')}</ul>`
 </div>`;
 }
 
-function camera({ camera: c, grants = [], photos = [], frameUrl: frame = null, problem = null, studioUrl = null } = {}) {
+function camera({ camera: c, grants = [], photos = [], frameUrl: frame = null, slots = [], problem = null, studioUrl = null } = {}) {
     const active = grants.filter((g) => g.active);
     return `<div class="cm-wrap" id="cm-camera-owner" data-camera="${esc(c.id)}">
 <header class="cm-page-h"><p class="cm-kicker">${sourceLabel(c.source)} · ${statusBadge(c.status)}</p><h1>${esc(c.name)}</h1>
-<p class="cm-lede">${c.slot ? `The wall shows <code>${esc(c.slot)}</code>'s current frame from OpenVibe.Media.` : 'No live slot yet: set one below and the wall will show its frame.'} ${active.length} active ${active.length === 1 ? 'grant' : 'grants'}.</p></header>
+<p class="cm-lede">${c.slot ? `The wall shows the current frame of ${slotName(c.slot, slots)}.` : 'Not on Live yet: choose one of your streams below and the wall will show its frame.'} ${active.length} active ${active.length === 1 ? 'grant' : 'grants'}.</p></header>
 ${problem ? `<p class="cm-note is-bad" role="alert">${esc(problem)}</p>` : ''}
 
 <section class="cm-wall-preview" id="cm-frame">
-${frame ? `<img src="${esc(frame)}" alt="The camera's current frame" width="640" height="360" loading="lazy">` : '<div class="cm-empty"><p>No frame yet.</p><span class="cm-fine">A slot is needed.</span></div>'}
+${frame ? `<img src="${esc(frame)}" alt="The camera's current frame" width="640" height="360" loading="lazy">` : '<div class="cm-empty"><p>No frame yet.</p><span class="cm-fine">Choose one of your Live streams below.</span></div>'}
 </section>
 
 <section class="cm-section" id="cm-edit" aria-labelledby="cm-edit-h">
@@ -311,7 +334,7 @@ ${frame ? `<img src="${esc(frame)}" alt="The camera's current frame" width="640"
 <label class="cm-field"><span>Name</span><input name="name" type="text" maxlength="80" value="${esc(c.name)}" required></label>
 <label class="cm-field"><span>What is it?</span><select name="source">${Object.entries(SOURCE_LABEL).map(([v, l]) => `<option value="${esc(v)}"${c.source === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
 <label class="cm-field"><span>Status</span><select name="status">${Object.entries(STATUS_LABEL).map(([v, l]) => `<option value="${esc(v)}"${c.status === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
-<label class="cm-field"><span>Slot, slug or @username</span><input name="slot" type="text" maxlength="80" value="${esc(c.slot || '')}"></label>
+${slotPicker(slots, c.slot, c.owner_username)}
 <label class="cm-field"><span>Note (only you see it)</span><textarea name="notes" rows="2" maxlength="500">${esc(c.notes || '')}</textarea></label>
 <div class="cm-actions"><button class="cm-btn" type="submit">Save the camera</button></div>
 </form>

@@ -37,7 +37,7 @@ const { boot, check, done } = require('./helpers/boot');
             assert.strictEqual(b.status, 200, b.text);
             assert.strictEqual(b.json().owner, false);
             assert.strictEqual(b.json().grant.id, firstGrant.id);
-            assert.match(b.json().frame_url, /\/live\/whip\/frame\.jpg/);
+            assert.match(b.json().frame_url, /\/live\/77\/frame\.jpg/, "her own whip, by its number");
             assert.ok(!('notes' in b.json().camera), 'the owner\'s note is not a viewer\'s');
             const a = await t.get(`/api/v1/cameras/${camera.id}/wall`, { as: alice });
             assert.strictEqual(a.status, 200);
