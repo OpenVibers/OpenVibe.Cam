@@ -377,4 +377,7 @@ html, body { margin: 0; background: var(--bg-primary, #0a0f1c); color: var(--tex
     /* Drawn as before (taller, it would cover the code's first line); its hit area is 44 px (7 px from inside its border). */
     .cm-build-copy::after { content: ""; position: absolute; inset: -7px -4px; }
     .cm-head-row .cm-more { display: inline-flex; align-items: center; min-height: 44px; }
+    .cm-mode { height: 44px; }
+    a[href="/developers"] { display: inline-flex; align-items: center; min-height: 44px; }
 }
+.cm-mode[aria-checked="true"] { color: var(--text-primary, var(--room-strong, var(--room-accent))); }
