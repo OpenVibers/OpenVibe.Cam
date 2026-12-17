@@ -150,8 +150,8 @@ function home({ signedIn = false } = {}) {
     const room = sc.room({
         room: 'cam',
         hero: {
-            title: 'A camera that is yours',
-            lede: 'Live filters that run on your phone, photos saved to your OpenVibe.Pics, private cameras you share by the week, and a one-tap still from any stream.',
+            title: 'Take photos with live filters',
+            lede: 'Share a private camera, or grab a still from a live stream. Photos are saved to your OpenVibe.Pics.',
             start: { href: '/app', label: 'Open the camera' },
             chips: [{ label: 'My cameras', href: '/my' }, { label: 'The API', href: '/developers' }],
             motif: shutterMotif(),
