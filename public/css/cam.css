@@ -381,3 +381,10 @@ html, body { margin: 0; background: var(--bg-primary, #0a0f1c); color: var(--tex
     a[href="/developers"] { display: inline-flex; align-items: center; min-height: 44px; }
 }
 .cm-mode[aria-checked="true"] { color: var(--text-primary, var(--room-strong, var(--room-accent))); }
+
+/* Task 65 (12-16): focus rings for the hero's two links, the menu's Search Cam field, the live camera widget and the
+   picture picker, whose real input is invisible (#1214, #2118, #1089, #967). */
+.sc-room-chips a:focus-visible { outline: 2px solid var(--room-accent, #3b82f6); outline-offset: 2px; }
+.ovs .ovs-input:focus-visible { outline: 2px solid var(--room-accent, #3b82f6) !important; outline-offset: 2px !important; border-radius: 6px; }
+.cm-build-cam:focus-visible, .cm-build-cam:focus-within { outline: 2px solid var(--room-accent, #00c7d2); outline-offset: 2px; border-radius: var(--ov-camera-radius, 22px); }
+.cm-pick:focus-within { outline: 2px solid var(--room-accent, #00c7d2); outline-offset: 2px; }
