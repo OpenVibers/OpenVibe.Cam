@@ -36,9 +36,11 @@ async function runProof({ config, s, owner, viewer, log = console } = {}) {
     if (ownerSubject === viewerSubject) throw new Error('the owner and the viewer must be different people');
     const cameras = createStore(s, { config });
 
-    let camera = (await cameras.camerasOf(ownerSubject)).find((c) => c.name === NAME && c.slot === SLOT) || null;
+    // Found by name: the stored legacy slug is never wired back as a slot (only a numeric
+    // slot, or an @… marker's live mode, names a frame — by the owner's subject, never a handle).
+    let camera = (await cameras.camerasOf(ownerSubject)).find((c) => c.name === NAME) || null;
     if (!camera) {
-        const created = await cameras.createCamera({ owner: ownerSubject, ownerUsername: 'proof-owner', name: NAME, source: 'phone', slot: SLOT, notes: 'The first proof; safe to unpair.' });
+        const created = await cameras.createCamera({ owner: ownerSubject, name: NAME, source: 'phone', slot: SLOT, notes: 'The first proof; safe to unpair.' });
         if (!created.ok) throw new Error(`could not pair the proof camera: ${created.message}`);
         camera = created.camera;
         log.log(`[seed-proof] paired ${camera.id} (${NAME}, slot ${SLOT}) for ${ownerSubject}`);
@@ -46,7 +48,7 @@ async function runProof({ config, s, owner, viewer, log = console } = {}) {
         log.log(`[seed-proof] ${camera.id} already paired; using it`);
     }
 
-    const granted = await cameras.grantCamera(camera.id, { owner: ownerSubject, viewerSubject, viewerUsername: 'proof-viewer', days: 7 });
+    const granted = await cameras.grantCamera(camera.id, { owner: ownerSubject, viewerSubject, days: 7 });
     if (!granted.ok) throw new Error(`could not grant the viewer: ${granted.message}`);
     log.log(`[seed-proof] granted ${viewerSubject} until ${granted.grant.expires_at} (${granted.grant.id})`);
 

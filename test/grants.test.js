@@ -105,6 +105,22 @@ const { boot, check, done } = require('./helpers/boot');
             assert.strictEqual(cross.json().code, 'cam.cross_site');
             assert.strictEqual((await t.get(`/api/v1/cameras/${camera.id}/grants`, { as: bob, json: { viewer_username: 'alice' } })).status, 404);
         });
+        await check('name and ID must agree; grants survive renaming but never pass to a replacement', async () => {
+            const path = `/api/v1/cameras/${camera.id}`;
+            const send = (json) => t.get(path + '/grants', { as: alice, json });
+            assert.strictEqual((await send({ viewer_subject: carol.subject, viewer_username: 'bob' })).status, 409);
+            const grant = await send({ viewer_subject: bob.subject, viewer_username: 'bob' });
+            assert.ok([200, 201].includes(grant.status));
+            bob.username = 'bobtwo';
+            bob.display_name = 'BobTwo';
+            // Even a legacy resolver which returns a historical alias must not bind a new grant.
+            assert.strictEqual((await send({ viewer_username: 'bob' })).status, 404);
+            const replacement = t.network.addUser('bob');
+            assert.strictEqual((await t.get(path + '/wall', { as: bob })).status, 200);
+            assert.strictEqual((await t.get(path + '/wall', { as: replacement })).status, 404);
+            const grants = (await t.get(path + '/grants', { as: alice })).json().grants;
+            assert.ok(grants.some((g) => g.viewer_subject === bob.subject && g.viewer_username === 'BobTwo'));
+        });
     } finally {
         await t.close();
     }

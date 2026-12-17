@@ -110,7 +110,18 @@ const { boot, check, done } = require('./helpers/boot');
             const r = await t.get('/api/v1/live');
             assert.strictEqual(r.status, 200);
             assert.strictEqual(r.headers.get('cache-control'), 'public, max-age=15');
-            assert.deepStrictEqual(r.json().streams, [{ stream_id: 1234, slot: 'whip', username: 'alice', name: 'alice', title: 'Alice live' }]);
+            assert.deepStrictEqual(r.json().streams, [{ stream_id: 1234, slot: '77', username: 'alice', name: 'alice', title: 'Alice live' }]);
+        });
+
+        await check('a public channel shorthand is pinned to a numeric slot and never crosses stream owners', async () => {
+            const r = await t.get('/api/v1/stills', { as: alice, json: { slot: '@alice', stream_id: 1234 } });
+            assert.equal(r.status, 201, r.text);
+            assert.equal(r.json().still.slot, '77');
+            assert.ok(t.upstreams.requestsFor('/live/77/frame.jpg').length > 0);
+            const before = t.upstreams.uploads().length;
+            const other = await t.get('/api/v1/stills', { as: alice, json: { slot: '@alice', stream_id: 2222 } });
+            assert.equal(other.status, 404);
+            assert.equal(t.upstreams.uploads().length, before);
         });
 
         await check('your stills are listed; another person\'s are not', async () => {

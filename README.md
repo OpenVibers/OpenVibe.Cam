@@ -262,3 +262,21 @@ AGPL-3.0-only. See [LICENSE](LICENSE).
 - openvibe-sdk: v0.216.0
 - openvibe-shared: v4.461.0
 <!-- versions:end -->
+
+## Username cutover: camera and grant compatibility
+
+Deploy Network's canonical-only identity resolver and subject batches, then Live's
+`/api/streams/channel/by-subject/:subject_id?pollOnly=1` (with `channel.subject_id`, `streams` and
+`managed_streams`) and `GET /api/streams/:id` (with `stream.creator_subject_id`) **before** Cam.
+A missing or mismatched owner must never fall back to comparing session, channel or stored usernames.
+
+`@username` remains accepted as a selection of the caller's own currently live slot; names are
+resolved through Network at selection time. Existing `@…` rows are only a dynamic marker read against
+the camera's immutable owner. The API returns `slot_mode: "live"` with a numeric `slot` (string) and
+a numeric Media `frame_url` when available, otherwise null. Clients must use `frame_url`, not build
+one from a remembered handle. Reopening the view refreshes the active slot. Unknown legacy bare slugs
+are not global slot IDs: ask the owner to reselect the slot. Existing numeric slots remain unchanged.
+
+A viewer grant belongs to `viewer_subject`. Supply that ID alone, or confirm that an accompanying
+current name resolves to exactly that ID. On directory failure subject-based grant management remains
+available and labels are omitted. No name backfill or account reassignment is needed.

@@ -21,7 +21,7 @@ const seo = require('openvibe-shared/seo');
 const { asyncRouter } = require('./router');
 const { createDiscoveryRoutes, homeJsonLd } = require('./discovery');
 const { sameOrigin } = require('./principal');
-const { pairCamera, ownSlot, resolveViewer } = require('../cameras');
+const { pairCamera, ownSlot, resolveViewer, cameraView } = require('../cameras');
 const { html, raw } = require('../render/html');
 const { send } = require('../render/layout');
 const views = require('../views');
@@ -63,14 +63,14 @@ function createPageRoutes(ctx) {
 
     // ── My cameras ───────────────────────────────────────────
     async function renderMy(req, res, { problem = null, status = 200 } = {}) {
-        const [list, photos, stills, counts, slots] = await Promise.all([
+        const [list, photos, stills, counts] = await Promise.all([
             cameras.camerasOf(req.viewer.subject), cameras.photosOf(req.viewer.subject), cameras.stillsOf(req.viewer.subject), cameras.countsFor(req.viewer.subject),
-            mySlots(req),
         ]);
+        const view = await cameraView(upstreams, req.viewer.subject, list, [], true);
         return page(req, res, {
             title: 'My cameras',
             description: 'Pair a camera you own, grant one viewer for a week, and revoke it at once.',
-            body: raw(views.my({ viewer: req.viewer, cameras: list, photos, stills, counts, slots, problem, studioUrl: config.studioUrl })),
+            body: raw(views.my({ viewer: { ...req.viewer, username: view.username }, cameras: view.cameras, photos, stills, counts, slots: view.slots, problem, studioUrl: config.studioUrl })),
         }, status);
     }
 
@@ -93,19 +93,16 @@ function createPageRoutes(ctx) {
         return row;
     }
 
-    // The signed-in person's own Live stream slots for the pickers; null when Live did not answer.
-    async function mySlots(req) {
-        try { return await upstreams.channelSlots(req.viewer.username); } catch { return null; }
-    }
-
     async function renderCamera(req, res, row, { problem = null, status = 200 } = {}) {
-        const [grants, wall, slots] = await Promise.all([cameras.grantsOf(row.id, req.viewer.subject), cameras.wall(row.id, req.viewer.subject), mySlots(req)]);
-        const camera = cameras.wireCamera(row);
+        const [grants, wall] = await Promise.all([cameras.grantsOf(row.id, req.viewer.subject), cameras.wall(row.id, req.viewer.subject)]);
+        const view = await cameraView(upstreams, row.owner, [cameras.wireCamera(row)], grants.ok ? grants.grants : [], true);
+        const [camera] = view.cameras;
+        const slots = view.slots;
         return page(req, res, {
             title: camera.name,
             description: `Manage ${camera.name}: its slot, its viewers and its wall.`,
             body: raw(views.camera({
-                camera, grants: grants.ok ? grants.grants : [], photos: wall ? wall.photos : [],
+                camera, grants: view.grants, photos: wall ? wall.photos : [],
                 frameUrl: views.frameUrl(config, camera), slots, problem, studioUrl: config.studioUrl,
             })),
         }, status);
@@ -176,12 +173,13 @@ function createPageRoutes(ctx) {
         if (!signedIn(req)) return signedOut(req, res, 'A private camera', 'This wall opens only for its owner and the viewers they granted. Sign in to see whether one of them is you.', `/w/${req.params.id}`);
         const wall = await cameras.wall(String(req.params.id || ''), req.viewer.subject);
         if (!wall) return notFound(req, res);
-        const camera = cameras.wireCamera(wall.camera);
+        const view = await cameraView(upstreams, wall.camera.owner, [cameras.wireCamera(wall.camera)], wall.grant ? [wall.grant] : []);
+        const [camera] = view.cameras;
         if (!wall.owner) delete camera.notes;
         return page(req, res, {
             title: camera.name,
             description: 'A private camera wall on OpenVibe.Cam.',
-            body: raw(views.wall({ camera, access: { owner: wall.owner, grant: wall.grant }, photos: wall.photos, frameUrl: views.frameUrl(config, camera), studioUrl: config.studioUrl })),
+            body: raw(views.wall({ camera, access: { owner: wall.owner, grant: view.grants[0] || null }, photos: wall.photos, frameUrl: views.frameUrl(config, camera), studioUrl: config.studioUrl })),
         });
     });
 

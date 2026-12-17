@@ -21,6 +21,7 @@
  * /auth/me). The same token is what this site forwards to the other OpenVibe services.
  */
 const crypto = require('crypto');
+const { accountLabel } = require('../upstreams');
 const express = require('express');
 const cache = require('openvibe-shared/cache-policy');
 const { createSsoClient, COOKIES, parseCookies, sanitizeNext } = require('openvibe-sdk/sso');
@@ -91,7 +92,7 @@ function createSso({ config, keys, fetchImpl = globalThis.fetch, now = () => Dat
             kind: 'user',
             subject,
             username,
-            displayName: typeof claims.display_name === 'string' ? claims.display_name.slice(0, 80) : (username || 'you'),
+            displayName: accountLabel(username, claims.display_name) || 'you',
             role,
             avatarUrl: typeof claims.avatar_url === 'string' && /^https:\/\/[^\s"'<>]{1,500}$/.test(claims.avatar_url) ? claims.avatar_url : null,
             profileColor: typeof claims.profile_color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(claims.profile_color) ? claims.profile_color : null,
@@ -102,7 +103,7 @@ function createSso({ config, keys, fetchImpl = globalThis.fetch, now = () => Dat
     /** The public profile the navbar and the API read. */
     const meOf = (claims) => ({
         username: typeof claims.username === 'string' ? claims.username.slice(0, 64) : null,
-        display_name: typeof claims.display_name === 'string' ? claims.display_name.slice(0, 80) : null,
+        display_name: accountLabel(claims.username, claims.display_name),
         subject_id: typeof claims.subject_id === 'string' ? claims.subject_id : null,
         role: typeof claims.role === 'string' ? claims.role : 'user',
         avatar_url: typeof claims.avatar_url === 'string' ? claims.avatar_url.slice(0, 500) : null,
