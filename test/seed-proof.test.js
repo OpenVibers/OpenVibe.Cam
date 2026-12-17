@@ -17,8 +17,8 @@ const { runProof, NAME, SLOT } = require('../scripts/seed-proof');
         await check('the proof pairs a camera, grants a viewer, opens the wall, revokes and is refused', async () => {
             const out = await runProof({ config: t.config, s: t.ctx.s, owner, viewer, log: { log() {} } });
             assert.strictEqual(out.camera.name, NAME);
-            assert.strictEqual(out.camera.slot, SLOT);
-            assert.strictEqual(out.camera.owner_username, 'proof-owner');
+            assert.strictEqual(out.camera.slot, null, 'a bare legacy slug never surfaces as a frame address');
+            assert.strictEqual(out.camera.owner_username, null, 'the owner name is projected by subject at the API layer, never read from the row');
             assert.strictEqual(out.grant.viewer_subject, viewer);
             assert.strictEqual(out.wall.owner, false);
             assert.strictEqual(out.revoked.revoked_at != null, true);

@@ -62,9 +62,11 @@ function wireCamera(row) {
         source: row.source,
         status: row.status,
         stream_id: nOrNull(row.stream_id),
-        slot: row.slot == null ? null : row.slot,
+        // Legacy @name rows are dynamic by OWNER. A name is never a frame address.
+        slot: /^[1-9][0-9]*$/.test(String(row.slot || '')) ? String(row.slot) : null,
+        ...(String(row.slot || '').startsWith('@') ? { slot_mode: 'live' } : {}),
         notes: row.notes == null ? null : row.notes,
-        owner_username: row.owner_username == null ? null : row.owner_username,
+        owner_username: null, // projected by subject at read time
         familiar_faces: Boolean(row.familiar_faces),
         vision_library_id: row.vision_library_id == null ? null : row.vision_library_id,
         region: row.region == null ? 'unknown' : row.region,
@@ -86,7 +88,7 @@ function wireGrant(row, { now = Date.now() } = {}) {
         id: row.id,
         camera_id: row.camera_id,
         viewer_subject: row.viewer_subject,
-        viewer_username: row.viewer_username == null ? null : row.viewer_username,
+        viewer_username: null, // projected by subject at read time
         granted_at: iso(row.granted_at),
         expires_at: iso(row.expires_at),
         revoked_at: iso(row.revoked_at),

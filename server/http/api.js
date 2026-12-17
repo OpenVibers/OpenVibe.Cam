@@ -31,7 +31,7 @@ const express = require('express');
 const { http } = require('openvibe-contracts');
 const { asyncRouter } = require('./router');
 const { sameOrigin } = require('./principal');
-const { pairCamera, ownSlot, resolveViewer } = require('../cameras');
+const { pairCamera, ownSlot, resolveViewer, cameraView } = require('../cameras');
 const { frameUrl } = require('../views');
 
 function createApi(ctx) {
@@ -124,14 +124,16 @@ function createApi(ctx) {
     // ── Cameras ─────────────────────────────────────────────
     r.get('/cameras', requirePerson, async (req, res) => {
         const list = await cameras.camerasOf(req.principal.subject);
-        return res.json({ count: list.length, cameras: list });
+        const view = await cameraView(upstreams, req.principal.subject, list);
+        return res.json({ count: list.length, cameras: view.cameras });
     });
 
     r.post('/cameras', requirePerson, async (req, res) => {
         const out = await pairCamera({ cameras, upstreams, principal: req.principal, body: req.body || {} });
         if (!out.ok) return problem(res, out.status, out.code, out.message);
         res.set('Location', `/api/v1/cameras/${out.camera.id}`);
-        return res.status(201).json({ ...out.camera, frame_url: frameUrl(config, out.camera) });
+        const [camera] = (await cameraView(upstreams, req.principal.subject, [out.camera])).cameras;
+        return res.status(201).json({ ...camera, frame_url: frameUrl(config, camera) });
     });
 
     async function ownCamera(req, res) {
@@ -146,7 +148,7 @@ function createApi(ctx) {
     r.get('/cameras/:id', requirePerson, async (req, res) => {
         const row = await ownCamera(req, res);
         if (!row) return undefined;
-        const camera = cameras.wireCamera(row);
+        const [camera] = (await cameraView(upstreams, row.owner, [cameras.wireCamera(row)])).cameras;
         return res.json({ ...camera, frame_url: frameUrl(config, camera) });
     });
 
@@ -161,7 +163,8 @@ function createApi(ctx) {
         }
         const out = await cameras.patchCamera(row.id, req.principal.subject, body);
         if (!out.ok) return problem(res, out.status, out.code, out.message);
-        return res.json({ ...out.camera, frame_url: frameUrl(config, out.camera) });
+        const [camera] = (await cameraView(upstreams, row.owner, [out.camera])).cameras;
+        return res.json({ ...camera, frame_url: frameUrl(config, camera) });
     });
 
     r.delete('/cameras/:id', requirePerson, async (req, res) => {
@@ -181,7 +184,8 @@ function createApi(ctx) {
     r.get('/cameras/:id/wall', requirePerson, async (req, res) => {
         const wall = await cameras.wall(String(req.params.id || ''), req.principal.subject);
         if (!wall) return problem(res, 404, 'cam.not_found', 'No such camera, or you have no grant for it.');
-        const camera = { ...cameras.wireCamera(wall.camera), ...(wall.owner ? {} : { notes: undefined }) };
+        const view = await cameraView(upstreams, wall.camera.owner, [cameras.wireCamera(wall.camera)], wall.grant ? [wall.grant] : []);
+        const [camera] = view.cameras;
         if (!wall.owner) {
             delete camera.notes;
             for (const key of ['familiar_faces', 'vision_library_id', 'region', 'region_mode', 'quiet_hours']) delete camera[key];
@@ -189,7 +193,7 @@ function createApi(ctx) {
         return res.json({
             camera,
             owner: wall.owner,
-            grant: wall.grant,
+            grant: view.grants[0] || null,
             frame_url: frameUrl(config, camera),
             photos: wall.photos,
         });
@@ -471,7 +475,8 @@ function createApi(ctx) {
     r.get('/cameras/:id/grants', requirePerson, async (req, res) => {
         const out = await cameras.grantsOf(String(req.params.id || ''), req.principal.subject);
         if (!out.ok) return problem(res, out.status, out.code, out.message);
-        return res.json({ count: out.grants.length, grants: out.grants });
+        const view = await cameraView(upstreams, req.principal.subject, [], out.grants);
+        return res.json({ count: out.grants.length, grants: view.grants });
     });
 
     r.post('/cameras/:id/grants', requirePerson, async (req, res) => {
@@ -486,7 +491,7 @@ function createApi(ctx) {
         });
         if (!out.ok) return problem(res, out.status, out.code, out.message);
         res.set('Location', `/api/v1/cameras/${camera.id}/grants`);
-        return res.status(out.changed ? 201 : 200).json(out.grant);
+        return res.status(out.changed ? 201 : 200).json({ ...out.grant, viewer_username: viewer.username });
     });
 
     r.delete('/cameras/:id/grants/:grantId', requirePerson, async (req, res) => {
@@ -558,16 +563,33 @@ function createApi(ctx) {
     // ── Stills: the Live cam button ─────────────────────────
     r.post('/stills', requirePerson, async (req, res) => {
         const b = req.body && typeof req.body === 'object' ? req.body : {};
-        const slot = String(b.slot == null ? '' : b.slot).trim();
+        let slot = String(b.slot == null ? '' : b.slot);
         if (!cameras.SLOT_RE.test(slot)) return invalid(res, 'slot must be a Live slot id, slug or @username');
         const w = b.w == null || b.w === '' ? config.stills.defaultWidth : Number(b.w);
         if (!Number.isFinite(w) || w < 160 || w > 1920) return invalid(res, 'w must be from 160 to 1920');
         const streamId = b.stream_id == null || b.stream_id === '' ? null : Number(b.stream_id);
-        if (streamId != null && (!Number.isInteger(streamId) || streamId <= 0)) return invalid(res, 'stream_id must be a positive whole number');
+        if (streamId != null && (!Number.isSafeInteger(streamId) || streamId <= 0)) return invalid(res, 'stream_id must be a positive whole number');
         const visibility = b.visibility == null || b.visibility === '' ? 'unlisted' : String(b.visibility);
         if (!cameras.STILL_VISIBILITIES.includes(visibility)) return invalid(res, `visibility must be one of ${cameras.STILL_VISIBILITIES.join(', ')}`);
         const caption = b.caption == null ? '' : String(b.caption);
 
+        // Existing Live buttons can still name a public channel instead of a numeric slot.
+        // Resolve it now and pin the frame to a verified slot, not to a reusable username.
+        if (slot.startsWith('@')) {
+            const person = await upstreams.resolveUsername(slot.slice(1));
+            if (!person.ok) return problem(res, person.code === 'unavailable' ? 503 : 404, 'cam.channel_unavailable', 'No current Live channel could be confirmed.');
+            try {
+                const channel = await upstreams.channelSlots(person.subject);
+                let selected = channel?.active;
+                if (streamId) {
+                    const stream = await upstreams.liveStream(streamId);
+                    selected = stream?.creator_subject_id === person.subject && Number(stream.id) === streamId && stream.is_live
+                        && channel?.slots.some((x) => x.id === Number(stream.managed_stream_id)) ? String(stream.managed_stream_id) : null;
+                }
+                if (!selected) return problem(res, 404, 'cam.stream_offline', 'That channel has no matching live slot.');
+                slot = selected;
+            } catch (err) { return upstreamProblem(res, err); }
+        }
         let frame;
         try { frame = await upstreams.liveFrame({ slot, w: Math.round(w), maxBytes: config.stills.maxBytes }); } catch (err) { return upstreamProblem(res, err); }
         if (!frame.ok) {

@@ -56,7 +56,7 @@ function slotPicker(slots, current, username) {
 }
 
 function frameUrl(config, camera) {
-    if (!camera || !camera.slot) return null;
+    if (!camera || !/^[1-9][0-9]*$/.test(String(camera.slot || ''))) return null;
     return `${String(config.upstreams.media).replace(/\/+$/, '')}/live/${encodeURIComponent(camera.slot)}/frame.jpg?w=640`;
 }
 
@@ -334,7 +334,7 @@ ${frame ? `<img src="${esc(frame)}" alt="The camera's current frame" width="640"
 <label class="cm-field"><span>Name</span><input name="name" type="text" maxlength="80" value="${esc(c.name)}" required></label>
 <label class="cm-field"><span>What is it?</span><select name="source">${Object.entries(SOURCE_LABEL).map(([v, l]) => `<option value="${esc(v)}"${c.source === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
 <label class="cm-field"><span>Status</span><select name="status">${Object.entries(STATUS_LABEL).map(([v, l]) => `<option value="${esc(v)}"${c.status === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
-${slotPicker(slots, c.slot, c.owner_username)}
+${slotPicker(c.slot_mode === 'live' && !c.owner_username ? null : slots, c.slot_mode === 'live' ? `@${c.owner_username}` : c.slot, c.owner_username)}
 <label class="cm-field"><span>Note (only you see it)</span><textarea name="notes" rows="2" maxlength="500">${esc(c.notes || '')}</textarea></label>
 <div class="cm-actions"><button class="cm-btn" type="submit">Save the camera</button></div>
 </form>
@@ -362,7 +362,7 @@ ${photos.length ? `<ul class="cm-photos">${photos.map((p) => photoCard(p, { owne
 function wall({ camera: c, access, photos = [], frameUrl: frame = null, studioUrl = null } = {}) {
     const owner = access && access.owner;
     return `<div class="cm-wrap" id="cm-wall" data-camera="${esc(c.id)}">
-<header class="cm-page-h"><p class="cm-kicker">${owner ? 'Your private wall' : `Shared by @${esc(c.owner_username || 'its owner')}`}</p><h1>${esc(c.name)}</h1>
+<header class="cm-page-h"><p class="cm-kicker">${owner ? 'Your private wall' : `Shared by ${c.owner_username ? `@${esc(c.owner_username)}` : 'the owner'}`}</p><h1>${esc(c.name)}</h1>
 <p class="cm-lede">${owner ? 'Only you and the viewers you granted can open this page.' : `Your grant is active until ${day(access && access.grant && access.grant.expires_at)}. The owner can revoke it at any time.`}</p></header>
 <section class="cm-wall-preview" id="cm-wall-frame">
 ${frame ? `<img src="${esc(frame)}" alt="The camera's current frame" width="640" height="360">` : '<div class="cm-empty"><p>This camera has no live slot yet.</p></div>'}

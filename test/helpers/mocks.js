@@ -48,7 +48,7 @@ async function startNetwork() {
     const problem = (json, status, code, detail) => json(status, { type: `https://openvibe.network/problems/${code}`, title: 'Error', status, code, detail, error: detail, request_id: `req_${crypto.randomBytes(6).toString('hex')}` }, { 'Content-Type': 'application/problem+json' });
 
     function addUser(username, { role = 'user' } = {}) {
-        const u = { id: nextUserId++, subject: ids.newId('user'), username, display_name: username, role };
+        const u = { id: nextUserId++, subject: ids.newId('user'), username, channelKey: username, display_name: username, role };
         st.users.set(u.id, u);
         st.byUsername.set(username.toLowerCase(), u);
         return u;
@@ -114,7 +114,18 @@ async function startNetwork() {
         }
 
         if (url.pathname === '/api/v1/me/follows' && req.method === 'GET') return json(200, { items: [], next_cursor: null });
-        if (url.pathname === '/internal/identity/resolve-batch' && req.method === 'POST') return json(200, { results: {} });
+        if (url.pathname === '/internal/identity/resolve-batch' && req.method === 'POST') {
+            if (st.resolveDown) return problem(json, 503, 'identity.down', 'identity is restarting');
+            const auth = String(req.headers.authorization || '');
+            const v = serviceAuth.verifyServiceToken(auth.slice(7), { publicKey: publicPem, issuer, audience: 'openvibe.network' });
+            if (!v.ok || !(v.claims.cap || []).includes('identity.subject.resolve')) return problem(json, 403, 'token.forbidden', 'scope required');
+            const results = {};
+            for (const id of JSON.parse(raw).subject_ids) {
+                const u = [...st.users.values()].find((x) => x.subject === id);
+                results[id] = u ? { subject: { type: 'user', id }, username: u.username, display_name: u.display_name, banned: false } : null;
+            }
+            return json(200, { results });
+        }
         if (url.pathname === '/internal/notifications/push' && req.method === 'POST') return json(200, { ok: true });
 
         return json(404, { error: 'not found' });

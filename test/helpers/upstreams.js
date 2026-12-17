@@ -52,7 +52,7 @@ function listen(handler) {
     });
 }
 
-async function startUpstreams() {
+async function startUpstreams({ network } = {}) {
     const state = {
         streams: JSON.parse(JSON.stringify(DEFAULT_STREAMS)),
         slots: JSON.parse(JSON.stringify(DEFAULT_SLOTS)),
@@ -71,17 +71,23 @@ async function startUpstreams() {
         // Live's public list: who is live now (the camera app's Live mode).
         if (p === '/api/streams' && req.method === 'GET') return json(200, { streams: Object.values(state.streams).filter((s) => s.is_live), agents: [] });
 
-        const channel = p.match(/^\/api\/streams\/channel\/([^/]+)$/);
+        const channel = p.match(/^\/api\/streams\/channel\/by-subject\/([^/]+)$/);
         if (channel && req.method === 'GET') {
-            const slots = state.slots[decodeURIComponent(channel[1]).toLowerCase()];
+            const user = [...network.state.users.values()].find((person) => person.subject === channel[1]);
+            const slots = user && state.slots[user.channelKey];
             if (!slots) return json(404, { error: 'Channel not found' });
-            return json(200, { channel: { id: 1 }, managed_streams: slots.map((x) => ({ ...x, user_id: 1, channel_id: 1 })), streams: [] });
+            const streams = Object.values(state.streams).filter((s) => s.username === user.channelKey && s.is_live);
+            return json(200, {
+                channel: { id: user.id, subject_id: state.wrongChannel || user.subject, username: user.username },
+                managed_streams: slots.map((x) => ({ ...x, user_id: user.id, channel_id: user.id })), streams,
+            });
         }
         const stream = p.match(/^\/api\/streams\/(\d+)$/);
         if (stream) {
             const row = state.streams[stream[1]];
             if (!row) return json(404, { error: 'Stream not found' });
-            return json(200, { stream: row });
+            const user = [...network.state.users.values()].find((x) => x.channelKey === row.username);
+            return json(200, { stream: { creator_subject_id: user?.subject, ...row } });
         }
 
         const frame = p.match(/^\/live\/([^/]+)\/frame\.jpg$/);

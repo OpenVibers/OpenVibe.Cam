@@ -25,21 +25,18 @@ const refusal = (status, code, message) => ({ ok: false, status, code, message }
 async function pairCamera({ cameras, upstreams, principal, body }) {
     const b = body && typeof body === 'object' ? body : {};
     const streamId = b.stream_id == null || b.stream_id === '' ? null : Number(b.stream_id);
-    let slot = b.slot == null || b.slot === '' ? null : String(b.slot).trim();
-    let ownerUsername = principal.username || null;
+    let slot = b.slot == null || b.slot === '' ? null : String(b.slot);
 
     if (streamId != null) {
-        if (!Number.isInteger(streamId) || streamId <= 0) return refusal(400, 'cam.invalid', 'stream_id must be a positive whole number');
+        if (!Number.isSafeInteger(streamId) || streamId <= 0) return refusal(400, 'cam.invalid', 'stream_id must be a positive whole number');
         let stream;
         try { stream = await upstreams.liveStream(streamId); } catch (err) {
             return { ok: false, status: err.status || 502, code: err.code || 'cam.live.unavailable', message: err.message || 'OpenVibe.Live did not answer' };
         }
         if (!stream) return refusal(404, 'cam.stream_not_found', 'No such live stream.');
-        const channelName = String((stream.channel && stream.channel.username) || stream.username || '');
-        if (!principal.username || channelName.toLowerCase() !== String(principal.username).toLowerCase()) {
+        if (!toSubject(principal.subject) || stream.creator_subject_id !== principal.subject || Number(stream.id) !== streamId) {
             return refusal(403, 'cam.not_your_stream', 'That Live stream is not on your channel.');
         }
-        ownerUsername = channelName || ownerUsername;
         if (!slot && stream.managed_stream_id != null) slot = String(stream.managed_stream_id);
     }
     if (slot) {
@@ -49,39 +46,67 @@ async function pairCamera({ cameras, upstreams, principal, body }) {
     }
 
     return await cameras.createCamera({
-        owner: principal.subject, ownerUsername, name: b.name, source: b.source || 'phone',
+        owner: principal.subject, name: b.name, source: b.source || 'phone',
         streamId, slot, notes: b.notes,
     });
 }
 
-/**
- * The caller's own Live slot for what was sent: a slot number, a slug of theirs, or @their own name (Media answers that
- * with their own live slot). Stored as the number, except @name. Anything else is refused: a camera never shows another
- * person's stream.
- */
+/** Verify through Live by subject, never by comparing a channel with an old session claim. */
 async function ownSlot({ upstreams, principal, slot }) {
-    const sel = String(slot == null ? '' : slot).trim();
+    const sel = String(slot == null ? '' : slot);
     if (!sel) return { ok: true, slot: null };
-    const me = String(principal && principal.username || '');
+    const owner = toSubject(principal?.subject);
     const notYours = () => refusal(403, 'cam.not_your_slot', 'That Live stream is not on your channel.');
-    if (!me) return notYours();
-    if (sel.startsWith('@')) return sel.slice(1).toLowerCase() === me.toLowerCase() ? { ok: true, slot: `@${me}` } : notYours();
-    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(sel)) return refusal(400, 'cam.invalid', 'slot must be one of your Live streams', 'slot');
-    let slots;
-    try { slots = await upstreams.channelSlots(me); } catch (err) {
-        return { ok: false, status: 503, code: err.code || 'cam.live.unavailable', message: 'OpenVibe.Live did not answer, so your streams could not be checked. Try again in a minute.' };
+    if (!owner) return notYours();
+    if (sel.startsWith('@')) {
+        if (!/^@[a-zA-Z0-9_.-]{1,40}$/.test(sel)) return notYours();
+        const who = await upstreams.resolveUsername(sel.slice(1));
+        if (!who.ok || who.subject !== owner) return notYours();
+        // The marker exceeds the name grammar's maximum. It cannot be an account even if
+        // an older instance reads it. Existing @name rows work identically.
+        return { ok: true, slot: '@dynamic-live-slot-resolved-only-by-camera-owner-subject' };
     }
-    const hit = /^\d+$/.test(sel)
-        ? slots.find((x) => x.id === Number(sel))
-        : slots.find((x) => x.slug && x.slug.toLowerCase() === sel.toLowerCase());
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(sel)) return refusal(400, 'cam.invalid', 'slot must be one of your Live streams');
+    let channel;
+    try { channel = await upstreams.channelSlots(owner); } catch (err) {
+        return refusal(503, err.code || 'cam.live.unavailable', 'OpenVibe.Live did not answer, so your streams could not be checked. Try again in a minute.');
+    }
+    const hit = channel && (/^\d+$/.test(sel)
+        ? channel.slots.find((x) => x.id === Number(sel))
+        : channel.slots.find((x) => x.slug && x.slug.toLowerCase() === sel.toLowerCase()));
     return hit ? { ok: true, slot: String(hit.id) } : notYours();
+}
+
+/**
+ * A single label batch per view, and (only when needed) one Live read per owner.
+ * The raw camera slot never supplies a name to Media. A missing subject, an outage,
+ * or a disconnected channel yields no dynamic frame, not a lookup of the old name.
+ */
+async function cameraView(upstreams, owner, rows, grants = [], picker = false) {
+    const [labels, channel] = await Promise.all([
+        upstreams.labels([owner, ...grants.map((g) => g.viewer_subject)]),
+        picker || rows.some((r) => r.slot_mode === 'live') ? upstreams.channelSlots(owner).catch(() => null) : null,
+    ]);
+    const username = labels.get(owner) || null;
+    return {
+        username, slots: channel?.slots || null,
+        cameras: rows.map((row) => ({
+            ...row, owner_username: username,
+            slot: row.slot_mode === 'live' ? channel?.active || null : row.slot,
+        })),
+        grants: grants.map((g) => ({ ...g, viewer_username: labels.get(g.viewer_subject) || null })),
+    };
 }
 
 async function resolveViewer({ upstreams, body }) {
     const b = body && typeof body === 'object' ? body : {};
-    let subject = b.viewer_subject == null || b.viewer_subject === '' ? null : toSubject(b.viewer_subject);
-    let username = b.viewer_username == null || b.viewer_username === '' ? null : String(b.viewer_username).trim().replace(/^@/, '');
-    if (subject) return { ok: true, subject, username };
+    const explicit = b.viewer_subject != null && b.viewer_subject !== '';
+    const subject = explicit ? toSubject(b.viewer_subject) : null;
+    if (explicit && !subject) return refusal(400, 'cam.invalid', 'viewer_subject must be a user ID');
+    if (b.viewer_username != null && typeof b.viewer_username !== 'string') return refusal(400, 'cam.invalid', 'viewer_username must be text');
+    const username = typeof b.viewer_username === 'string' ? b.viewer_username : '';
+    if (subject && !username) return { ok: true, subject, username: null };
+    if (username && !/^@?[A-Za-z0-9_.-]{1,40}$/.test(username)) return refusal(400, 'cam.invalid', 'viewer_username is not a Network username');
     if (!username) return refusal(400, 'cam.invalid', 'viewer_username or viewer_subject is required');
     const got = await upstreams.resolveUsername(username);
     if (!got.ok) {
@@ -89,7 +114,8 @@ async function resolveViewer({ upstreams, body }) {
         if (got.code === 'not_found') return refusal(404, 'cam.viewer_not_found', 'Nobody holds that OpenVibe username.');
         return refusal(503, 'cam.identity_unavailable', 'OpenVibe.Network could not resolve that username just now; send viewer_subject instead.');
     }
-    return { ok: true, subject: got.subject, username: got.username || username };
+    if (subject && got.subject !== subject) return refusal(409, 'cam.viewer_changed', 'The username no longer identifies this viewer. Confirm the recipient.');
+    return { ok: true, subject: got.subject, username: got.display_name || got.username };
 }
 
-module.exports = { pairCamera, ownSlot, resolveViewer, refusal };
+module.exports = { pairCamera, ownSlot, resolveViewer, cameraView, refusal };
