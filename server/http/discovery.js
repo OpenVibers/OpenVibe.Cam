@@ -33,7 +33,7 @@ function homeJsonLd(config) {
 
 function publicPages() {
     return [
-        { path: '/', changefreq: 'weekly', priority: 1.0, title: 'OpenVibe.Cam home', text: 'The camera app, your private cameras and viewer grants, and a still from a Live stream.' },
+        { path: '/', changefreq: 'weekly', priority: 1.0, title: 'OpenVibe.Cam: Private Camera App, Photos & Viewer Grants', text: 'The camera app, your private cameras and viewer grants, and a still from a Live stream.' },
         { path: '/app', changefreq: 'weekly', priority: 0.9, title: 'The camera app', text: 'A photo with on-device colour, light and softness, a timer, a burst and a grid; the picture is saved to OpenVibe.Pics.' },
         { path: '/developers', changefreq: 'weekly', priority: 0.6, title: 'The OpenVibe.Cam API and camera element', text: 'The JSON API, the viewer-grant rules, the Live cam button contract, and the <ov-camera> element you can put on any site.' },
     ];

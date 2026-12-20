@@ -75,10 +75,10 @@ function renderPage(o) {
     return shell.page({
         name: SITE_NAME,
         lang: 'en',
-        title: o.title || `${SITE_NAME}: ${TAGLINE}`,
+        title: o.title || `${SITE_NAME}: Private Camera App, Photos & Viewer Grants`,
         titleSuffix: o.title ? ` · ${SITE_NAME}` : '',
         siteName: SITE_NAME,
-        description: o.description || `${SITE_NAME} — ${TAGLINE}`,
+        description: o.description || 'Private camera app: photos with on-device filters to OpenVibe.Pics, cameras you own with one viewer for a week, stills from Live.',
         canonical,
         robots: o.index ? 'index, follow' : 'noindex, nofollow',
         jsonLd: (o.jsonLd || []).filter(Boolean),
