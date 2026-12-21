@@ -74,6 +74,13 @@ function get(server, path) {
             assert.strictEqual(full.status, 200);
             assert.ok(full.body.includes(HOME_TITLE), 'llms-full home title matches the served title');
             assert.ok(!full.body.includes('OpenVibe.Cam home'), 'no bare home label in llms-full');
+            const llms = await get(server, '/llms.txt');
+            assert.strictEqual(llms.status, 200);
+            assert.ok(llms.body.includes('## Command line'), 'llms.txt has a Command line section');
+            assert.ok(llms.body.includes(`curl -fsS "https://openvibe.cam/openapi.json" | jq '.paths | keys | length'`));
+            assert.ok(llms.body.includes(`curl -fsS "https://openvibe.cam/release.json" | jq '{service, release}'`));
+            assert.ok(llms.body.includes(`curl -fsS -H "Accept: text/markdown" "https://openvibe.cam/developers" | head -20`));
+            assert.ok(llms.body.indexOf('## Command line') < llms.body.indexOf('## Optional'), 'command line comes before Optional');
         } finally { server.close(); }
     });
 
