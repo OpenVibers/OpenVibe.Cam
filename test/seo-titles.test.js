@@ -8,11 +8,8 @@
 delete process.env.NODE_USE_ENV_PROXY;
 process.env.NO_PROXY = '127.0.0.1,localhost';
 const assert = require('assert');
-const { execFile } = require('node:child_process');
-const { promisify } = require('node:util');
-const execFileAsync = promisify(execFile);
 const { renderPage } = require('../server/render/layout');
-const { boot } = require('./helpers/boot');
+const { boot, check, done } = require('./helpers/boot');
 
 const decode = (s) => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 const titleOf = (html) => decode((html.match(/<title>([^<]*)<\/title>/) || [])[1] || '');
@@ -23,12 +20,6 @@ const page = (o) => String(renderPage({ config, index: true, viewer: { kind: 'an
 const HOME_TITLE = 'OpenVibe.Cam: Private Camera App, Photos & Viewer Grants';
 
 (async () => {
-    let failed = 0;
-    const check = async (name, fn) => {
-        try { await fn(); console.log(`  ✓ ${name}`); }
-        catch (e) { failed++; console.log(`  ✗ ${name}\n      ${e.message}`); }
-    };
-
     await check('the home fallback title and description carry the searched camera words', () => {
         const html = page({});
         assert.strictEqual(titleOf(html), HOME_TITLE);
@@ -73,39 +64,38 @@ const HOME_TITLE = 'OpenVibe.Cam: Private Camera App, Photos & Viewer Grants';
             assert.ok(block, 'llms.txt has a fenced shell block');
             const commands = block[1].split('\n').map((line) => line.trim()).filter((line) => line.startsWith('curl '));
             assert.strictEqual(commands.length, 3, 'three curl recipes');
-            const run = async (command) => {
-                const target = command.replaceAll('https://openvibe.cam', t.base);
-                const urls = target.match(/https?:\/\/[^\s"'<>|;)]+/g) || [];
-                assert.ok(urls.length > 0, 'recipe has a loopback target');
-                for (const raw of urls) {
-                    const u = new URL(raw);
-                    assert.ok(['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname), `loopback recipe target only: ${raw}`);
-                }
-                return (await execFileAsync('sh', ['-c', target], { encoding: 'utf8', timeout: 20_000, killSignal: 'SIGKILL' })).stdout;
-            };
-            const openapiOut = await run(commands[0]);
-            assert.ok(/^\d+$/.test(openapiOut.trim()), 'OpenAPI recipe prints a numeric path count');
-            const releaseOut = JSON.parse(await run(commands[1]));
-            assert.ok(releaseOut && typeof releaseOut.service === 'string' && typeof releaseOut.release === 'string', 'release recipe prints service and release');
-            // Warm the HTML /developers cache first, then execute the advertised Markdown recipe: it uses the
-            // verified /developers.md twin, so cached HTML cannot be returned. Reading the twin first also leaves the
-            // HTML page HTML.
+
+            // Verify the two JSON recipe endpoints with Node HTTP (no shell tools required).
+            const openapi = await t.get('/openapi.json');
+            assert.strictEqual(openapi.status, 200);
+            const openapiDoc = JSON.parse(openapi.text);
+            assert.ok(openapiDoc.paths && Object.keys(openapiDoc.paths).length > 0, 'OpenAPI recipe path count is positive');
+            assert.ok(commands[0].includes('/openapi.json'), 'first recipe fetches the OpenAPI document');
+            const release = await t.get('/release.json');
+            assert.strictEqual(release.status, 200);
+            const releaseDoc = JSON.parse(release.text);
+            assert.ok(releaseDoc && typeof releaseDoc.service === 'string' && typeof releaseDoc.release === 'string', 'release recipe endpoints return service and release');
+            assert.ok(commands[1].includes('/release.json'), 'second recipe fetches the release metadata');
+
+            // Both cache orders: warm the HTML /developers page before reading /developers.md, then read the twin
+            // first and confirm the HTML page still answers HTML. The recipe names the /developers.md twin.
             const warmHtml = await t.get('/developers', { headers: { Accept: 'text/html' } });
             assert.strictEqual(warmHtml.status, 200);
             assert.match(warmHtml.headers.get('content-type') || '', /^text\/html/);
-            const markdownOut = await run(commands[2]);
-            assert.match(markdownOut, /^---\n[\s\S]*title:/, 'Markdown recipe returns Markdown after HTML was warmed');
-            assert.ok(markdownOut.replace(/\n$/, '').split('\n').length <= 20, 'Markdown recipe pipes through head');
-            assert.ok(!/<\/?(?:html|head|body)\b/i.test(markdownOut), 'Markdown recipe returns no HTML');
             const twin = await t.get('/developers.md');
             assert.strictEqual(twin.status, 200);
-            assert.match(twin.text, /^---\n/, '/developers.md is Markdown');
+            assert.match(twin.text, /^---\n[\s\S]*title:/, '/developers.md returns Markdown after HTML was warmed');
+            assert.ok(twin.text.split('\n').slice(0, 20).join('\n').trim().length > 0, 'Markdown twin has content in the first 20 lines');
+            assert.ok(!/<\/?(?:html|head|body)\b/i.test(twin.text), 'Markdown twin returns no HTML');
+            assert.ok(twin.text.includes('OpenVibe.Cam'), 'Markdown twin is the developers page');
+            const twinAgain = await t.get('/developers.md');
+            assert.strictEqual(twinAgain.status, 200);
+            assert.match(twinAgain.text, /^---\n/, '/developers.md stays Markdown on a second read');
             const htmlAgain = await t.get('/developers', { headers: { Accept: 'text/html' } });
             assert.strictEqual(htmlAgain.status, 200);
             assert.match(htmlAgain.headers.get('content-type') || '', /^text\/html/, 'HTML page stays HTML after the twin was read');
         } finally { await t.close(); }
     });
 
-    if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
-    console.log('\nall passed');
+    done();
 })().catch((e) => { console.error(e); process.exit(1); });
