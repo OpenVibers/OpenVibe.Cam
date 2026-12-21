@@ -60,7 +60,7 @@ Public Cam JSON and Markdown with curl and jq:
 \`\`\`sh
 curl -fsS "${abs('/openapi.json')}" | jq '.paths | keys | length'
 curl -fsS "${abs('/release.json')}" | jq '{service, release}'
-curl -fsS -H "Accept: text/markdown" "${abs('/developers')}" | head -20
+curl -fsS "${abs('/developers.md')}" | head -20
 \`\`\`
 `;
     r.get('/llms.txt', (_req, res) => {
