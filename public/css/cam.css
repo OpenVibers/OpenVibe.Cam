@@ -261,6 +261,10 @@ html, body { margin: 0; background: var(--bg-primary, #0a0f1c); color: var(--tex
 .cm-off { position: absolute; inset: 0; z-index: 5; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 24px; text-align: center; color: #e8ecf3;
     background: radial-gradient(120% 90% at 50% 20%, color-mix(in srgb, var(--room-accent) 22%, #04060b) 0%, #04060b 70%); }
 .cm-camera:not([data-state="off"]) .cm-off { display: none; }
+/* The off card's camera glyph (#2629): the shared icon draws its lines in the theme's text colour, so on a light theme
+   (Bright's text is #0a0a0a and its accent grey) it was dark on the always-dark card and could not be seen. The card's
+   own light text draws it in every theme; the disc and ring keep a touch of the room's accent. */
+.cm-off .ov-icon { --ovi-glyph: #e8ecf3; color: color-mix(in srgb, var(--room-accent) 45%, #e8ecf3); }
 .cm-off-title { margin: 6px 0 0; font-size: clamp(26px, 4vw, 34px); letter-spacing: -.03em; }
 .cm-off-text { margin: 0; max-width: 34ch; color: rgba(232,236,243,.75); line-height: 1.5; }
 .cm-off-note { margin: 0; font-size: 14px; color: rgba(232,236,243,.75); }
