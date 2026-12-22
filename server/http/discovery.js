@@ -33,7 +33,7 @@ function homeJsonLd(config) {
 
 function publicPages() {
     return [
-        { path: '/', changefreq: 'weekly', priority: 1.0, title: 'OpenVibe.Cam home', text: 'The camera app, your private cameras and viewer grants, and a still from a Live stream.' },
+        { path: '/', changefreq: 'weekly', priority: 1.0, title: 'OpenVibe.Cam: Private Camera App, Photos & Viewer Grants', text: 'The camera app, your private cameras and viewer grants, and a still from a Live stream.' },
         { path: '/app', changefreq: 'weekly', priority: 0.9, title: 'The camera app', text: 'A photo with on-device colour, light and softness, a timer, a burst and a grid; the picture is saved to OpenVibe.Pics.' },
         { path: '/developers', changefreq: 'weekly', priority: 0.6, title: 'The OpenVibe.Cam API and camera element', text: 'The JSON API, the viewer-grant rules, the Live cam button contract, and the <ov-camera> element you can put on any site.' },
     ];
@@ -53,8 +53,18 @@ function createDiscoveryRoutes(ctx) {
             + seo.robotsTxt({ sitemaps: [abs('/sitemap.xml')], disallow: DISALLOW }));
     });
 
+    const commandLine = () => `## Command line
+
+Public Cam JSON and Markdown with curl and jq:
+
+\`\`\`sh
+curl -fsS "${abs('/openapi.json')}" | jq '.paths | keys | length'
+curl -fsS "${abs('/release.json')}" | jq '{service, release}'
+curl -fsS "${abs('/developers.md')}" | head -20
+\`\`\`
+`;
     r.get('/llms.txt', (_req, res) => {
-        res.type('text/plain').set('Cache-Control', TEXT).send(seo.llmsTxt({
+        const llms = seo.llmsTxt({
             name: SITE_NAME,
             summary: 'OpenVibe.Cam is the camera app: photos with on-device filters saved to OpenVibe.Pics, private cameras with revocable viewer grants, and a still from a Live stream for its chat. A camera is private; there is no public directory in v1.',
             // AGT-5: own pages link their Markdown twins (openvibe-shared 4.108.0); ## Optional is what an agent may skip.
@@ -77,7 +87,9 @@ function createDiscoveryRoutes(ctx) {
                 { title: 'OpenVibe.Pics', url: 'https://openvibe.pics', note: 'where a photo and a still are stored' },
                 { title: 'OpenVibe.Network', url: 'https://openvibe.network', note: 'accounts and usernames' },
             ],
-        }));
+        });
+        const body = llms.includes('\n## Optional\n') ? llms.replace('\n## Optional\n', `\n${commandLine()}\n## Optional\n`) : `${llms}\n${commandLine()}`;
+        res.type('text/plain').set('Cache-Control', TEXT).send(body);
     });
 
     r.get('/llms-full.txt', (_req, res) => {
