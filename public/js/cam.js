@@ -87,11 +87,30 @@
             err.name = 'PreviewError';
             return err;
         }
+        // A camera is on only once a picture has arrived: playing is not enough, the first frame must be decoded (it has a
+        // size). Until then the shutter saves nothing. A frame that never comes is a preview that did not show.
+        function hasFrame() { return video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0; }
+        function whenFrame() {
+            if (hasFrame()) return Promise.resolve(true);
+            return new Promise(function (resolve) {
+                var timer = null;
+                var names = ['loadeddata', 'loadedmetadata', 'playing', 'resize', 'canplay'];
+                function check() { if (hasFrame()) finish(true); }
+                function finish(ok) {
+                    names.forEach(function (n) { video.removeEventListener(n, check); });
+                    if (timer) clearTimeout(timer);
+                    resolve(ok);
+                }
+                names.forEach(function (n) { video.addEventListener(n, check); });
+                timer = setTimeout(function () { finish(hasFrame()); }, 8000);
+            });
+        }
         function start() {
             var seq = ++opening;
             cancelAsking();
             release(stream);
             stream = null;
+            video.srcObject = null;
             if (!CORE || typeof CORE.openCamera !== 'function') {
                 say('The camera code did not load. Reload the page, or pick a picture instead.');
                 return Promise.resolve(false);
@@ -112,7 +131,10 @@
                 var settings = track && track.getSettings ? track.getSettings() : {};
                 root.dataset.facing = settings.facingMode || (facing === 'user' ? 'user' : 'environment');
                 // The camera is on only once its picture shows: a preview that does not play is not a camera on.
-                return Promise.resolve().then(function () { return video.play(); }).then(function () { return true; }, function () {
+                return Promise.resolve().then(function () { return video.play(); }).then(whenFrame).then(function (shown) {
+                    if (!shown) throw new Error('No frame');
+                    return true;
+                }).catch(function () {
                     if (seq !== opening) return false;
                     release(s);
                     if (stream === s) stream = null;
@@ -153,15 +175,22 @@
             if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) { /* not every browser */ } }
         }
 
+        // A photo from this app is 4:3, as the viewfinder shows it. A camera that gave another shape (the generic 1280 × 720
+        // a browser hands over when it could not be asked for 4:3) is cut to 4:3 from the middle, as the viewfinder cuts it,
+        // never saved 16:9. Called only with a frame on the video.
         function drawFiltered() {
-            if (CORE && CORE.drawTo) { CORE.drawTo(canvas, video, filterSel.value); return; }
-            var w = video.videoWidth || 1280;
-            var h = video.videoHeight || 720;
-            canvas.width = w;
-            canvas.height = h;
+            var vw = video.videoWidth;
+            var vh = video.videoHeight;
+            var sw = vw;
+            var sh = vh;
+            if (vw * 3 > vh * 4) sw = Math.round(vh * 4 / 3); else if (vw * 3 < vh * 4) sh = Math.round(vw * 3 / 4);
+            var sx = Math.round((vw - sw) / 2);
+            var sy = Math.round((vh - sh) / 2);
+            canvas.width = sw;
+            canvas.height = sh;
             var ctx = canvas.getContext('2d');
             ctx.filter = FILTERS[filterSel.value] || 'none';
-            ctx.drawImage(video, 0, 0, w, h);
+            ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
         }
 
         function addToGallery(p) {
@@ -227,8 +256,15 @@
                 .then(function (out) { busy = false; return out; });
         }
 
+        // The shutter saves only a picture that has arrived: not while the camera is still turning on, not before a frame.
+        function ready() {
+            if (pending) { say('The camera is still turning on. Take the photo when its picture shows.'); return false; }
+            if (!stream) { say('Turn the camera on first.'); return false; }
+            if (!hasFrame()) { say('The camera has no picture yet. Try again in a moment.'); return false; }
+            return true;
+        }
         function snap() {
-            if (!stream) { say('Turn the camera on first.'); return; }
+            if (!ready()) return;
             flash();
             drawFiltered();
             canvas.toBlob(function (blob) { if (blob) upload(blob, 'image/jpeg', filterSel.value); }, 'image/jpeg', 0.92);
@@ -244,13 +280,14 @@
         function shoot() {
             if (mode === 'live') { takeStill(); return; }
             // The shutter turns the camera on when it is off, like opening a phone camera.
-            if (!stream) { if (!pending) start(); return; }
+            if (pending) { ready(); return; }
+            if (!stream) { start(); return; }
             var n = parseInt(timerSel.value, 10) || 0;
             if (n > 0) countdown(n); else if (mode === 'burst') burst(); else snap();
         }
 
         function burst() {
-            if (!stream) { say('Turn the camera on first.'); return; }
+            if (!ready()) return;
             say('Burst of three…');
             for (var i = 0; i < 3; i++) setTimeout(snap, i * 450);
         }
@@ -414,7 +451,16 @@
             upload(f, f.type, 'none');
             fileInput.value = '';
         });
-        stopCamera = function () { opening++; pending = false; cancelAsking(); release(stream); stream = null; root.dataset.state = 'off'; leaveLive(); };
+        // Leaving (or coming back to this page from the cache) leaves no stopped camera on the screen: the preview's source
+        // is cleared and the page says the camera is off.
+        stopCamera = function () {
+            var was = !!stream || pending;
+            opening++; pending = false; cancelAsking(); release(stream); stream = null;
+            video.srcObject = null;
+            root.dataset.state = 'off';
+            leaveLive();
+            if (was) say('The camera is off. Press Turn on the camera to use it again, or pick a picture instead.');
+        };
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire); else wire();
     document.addEventListener('ov:boost:load', wire);

@@ -15,7 +15,24 @@ const harness = require('openvibe-shared/browser-harness');
 const core = require('../public/embed/ov-camera.js');
 
 const SYNTHETIC = `(() => {
-  window.__gum = []; window.__tracks = []; window.__slow = []; window.__plan = []; window.__settingsCalls = [];
+  window.__gum = []; window.__tracks = []; window.__slow = []; window.__plan = []; window.__settingsCalls = []; window.__uploads = [];
+  {
+    // What the app would save: the size of each picture it posts (decoded here), answered as saved. Nothing leaves the page.
+    const real = window.fetch;
+    window.fetch = function (url, o) {
+      if (!String(url).includes('/api/v1/photos')) return real.apply(this, arguments);
+      createImageBitmap(o.body).then((b) => window.__uploads.push([b.width, b.height]));
+      return Promise.resolve(new Response('{}', { status: 201, headers: { 'Content-Type': 'application/json' } }));
+    };
+  }
+  // No picture has arrived until the test says so: playing succeeds, but the video has no size yet.
+  if (location.hash === '#noframe') {
+    window.__w = 0;
+    Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', { configurable: true, get() { return window.__w; } });
+    Object.defineProperty(HTMLVideoElement.prototype, 'videoHeight', { configurable: true, get() { return window.__w * 3 / 4; } });
+    Object.defineProperty(HTMLMediaElement.prototype, 'readyState', { configurable: true, get() { return window.__w ? 4 : 0; } });
+    window.__frame = () => { window.__w = 64; document.querySelector('video').dispatchEvent(new Event('loadeddata')); };
+  }
   if (location.hash === '#remote') {
     const real = window.fetch;
     window.fetch = function (url, o) {
@@ -27,8 +44,10 @@ const SYNTHETIC = `(() => {
   if (location.hash === '#noplay') HTMLMediaElement.prototype.play = function () { return Promise.reject(new DOMException('no', 'NotAllowedError')); };
   if (location.hash === '#nomedia') { Object.defineProperty(Navigator.prototype, 'mediaDevices', { configurable: true, get: () => undefined }); return; }
   const make = () => {
-    const c = document.createElement('canvas'); c.width = 64; c.height = 48;
-    const g = c.getContext('2d'); g.fillStyle = '#4a8'; g.fillRect(0, 0, 64, 48);
+    // #wide is the generic camera a browser falls back to: 16:9 (128 x 72) instead of the 4:3 asked for.
+    const W = location.hash === '#wide' ? 128 : 64, H = location.hash === '#wide' ? 72 : 48;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d'); g.fillStyle = '#4a8'; g.fillRect(0, 0, W, H);
     const s = c.captureStream(5); s.getTracks().forEach((t) => window.__tracks.push(t)); return s;
   };
   Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { configurable: true, value: (c) => {
@@ -252,6 +271,63 @@ const PRELOAD = (setup = '') => `new Promise((resolve, reject) => {
                 await page.evaluate("window.dispatchEvent(new Event('pagehide'))");
                 assert.ok(await page.evaluate("window.__tracks.length === 2 && window.__tracks.every((x) => x.readyState === 'ended')"), 'both cameras are off');
                 assert.strictEqual(await page.camState(), 'off');
+            } finally { await page.done(); }
+        });
+
+        await check('the shutter saves nothing while the picture is pending; once it has arrived the photo is saved', async () => {
+            const page = await open({ hash: '#noframe' });
+            try {
+                await page.evaluate(click('[data-cm-start]'));
+                await harness.eventually(async () => assert.strictEqual(await page.evaluate('window.__gum.length'), 1));
+                await harness.eventually(async () => assert.strictEqual(await page.evaluate("document.querySelector('video').srcObject !== null"), true));
+                assert.strictEqual(await page.camState(), 'off', 'a camera without a picture is not on');
+                await page.evaluate(click('[data-cm-shoot]'));
+                assert.match(await page.status(), /still turning on/);
+                assert.strictEqual(await page.evaluate('window.__gum.length'), 1, 'the shutter does not ask the browser again');
+                await page.evaluate(click('[data-cm-burst]'));
+                await page.evaluate('window.__frame()');
+                await harness.eventually(async () => assert.strictEqual(await page.camState(), 'on'));
+                assert.deepStrictEqual(await page.evaluate('window.__uploads'), [], 'nothing was saved before the picture arrived');
+                await page.evaluate(click('[data-cm-shoot]'));
+                await harness.eventually(async () => assert.deepStrictEqual(await page.evaluate('window.__uploads'), [[64, 48]]));
+                assert.strictEqual(await page.status(), 'Saved to OpenVibe.Pics.');
+            } finally { await page.done(); }
+        });
+
+        await check('a picture that never arrives is a preview that did not show: its camera is turned off', async () => {
+            const page = await open({ hash: '#noframe' });
+            try {
+                await page.evaluate("window.__realSetTimeout = window.setTimeout; window.setTimeout = (f, ms, ...a) => window.__realSetTimeout(f, ms === 8000 ? 0 : ms, ...a)");
+                await page.evaluate(click('[data-cm-start]'));
+                await harness.eventually(async () => assert.match(await page.status(), /did not show\. .*or pick a picture instead\.$/));
+                assert.strictEqual(await page.camState(), 'off');
+                assert.ok(await page.evaluate("window.__tracks.length === 1 && window.__tracks[0].readyState === 'ended'"), 'its camera is off');
+                assert.deepStrictEqual(await page.evaluate('window.__uploads'), []);
+            } finally { await page.done(); }
+        });
+
+        await check('Back (pagehide) clears the stopped picture from the preview and says the camera is off', async () => {
+            const page = await open();
+            try {
+                await page.evaluate(click('[data-cm-start]'));
+                await harness.eventually(async () => assert.strictEqual(await page.camState(), 'on'));
+                assert.strictEqual(await page.evaluate("document.querySelector('video').srcObject !== null"), true);
+                await page.evaluate("window.dispatchEvent(new Event('pagehide'))");
+                assert.strictEqual(await page.evaluate("document.querySelector('video').srcObject"), null, 'no stopped source left on the preview');
+                assert.match(await page.status(), /^The camera is off\. /);
+                assert.strictEqual(await page.camState(), 'off');
+                await page.evaluate(click('[data-cm-shoot]'));
+                await harness.eventually(async () => assert.strictEqual(await page.camState(), 'on'));
+            } finally { await page.done(); }
+        });
+
+        await check('a camera that gives 16:9 (the generic 1280 x 720 fallback) is saved at 4:3, cut from the middle', async () => {
+            const page = await open({ hash: '#wide' });
+            try {
+                await page.evaluate(click('[data-cm-start]'));
+                await harness.eventually(async () => assert.strictEqual(await page.camState(), 'on'));
+                await page.evaluate(click('[data-cm-shoot]'));
+                await harness.eventually(async () => assert.deepStrictEqual(await page.evaluate('window.__uploads'), [[96, 72]]));
             } finally { await page.done(); }
         });
     } finally {
