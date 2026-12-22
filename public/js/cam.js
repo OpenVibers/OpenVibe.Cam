@@ -18,14 +18,16 @@
     };
 
     // The camera on the page now. Leaving the page, for good or for another one swapped in place (boost), turns it off.
+    // pagehide keeps the page's stop: a page restored from the back/forward cache is the same page, and its camera must
+    // still go off the next time it is left (it was forgotten after the first pagehide).
     var stopCamera = null;
-    function off() { if (stopCamera) { stopCamera(); stopCamera = null; } }
+    function off() { if (stopCamera) stopCamera(); }
     function studioBase() {
         var camera = document.getElementById('cm-camera');
         return (camera && camera.getAttribute('data-cm-studio-edit')) || '';
     }
     window.addEventListener('pagehide', off);
-    document.addEventListener('ov:boost:before', off);
+    document.addEventListener('ov:boost:before', function () { off(); stopCamera = null; });
     // What one wiring added to document, removed when boost swaps the page out: a listener left behind holds the old
     // camera page (the release check's navigation test, 11-15: +430 nodes and a visibilitychange listener a visit).
     var unwire = null;
@@ -69,12 +71,25 @@
 
         // The camera opens through OpenVibe's shared capture core, served from this site's own /shared (the same one
         // <ov-camera> and Live use), and only when the person presses a button. A request that went stale while the
-        // browser was asking (flip, a second press, leaving the page) has its camera turned off as soon as it arrives.
+        // browser was asking (flip, a second press, leaving the page) is cancelled: it asks the browser nothing more, and
+        // any camera it is still handed, now or later, is turned off.
         var opening = 0;
         var pending = false;
+        var asking = null;
         function release(s) { if (s) s.getTracks().forEach(function (t) { t.stop(); }); }
+        function cancelAsking() {
+            if (!asking) return;
+            try { asking.abort(); } catch (e) { /* already aborted */ }
+            asking = null;
+        }
+        function previewFailed() {
+            var err = new Error('The camera opened, but its picture did not show.');
+            err.name = 'PreviewError';
+            return err;
+        }
         function start() {
             var seq = ++opening;
+            cancelAsking();
             release(stream);
             stream = null;
             if (!CORE || typeof CORE.openCamera !== 'function') {
@@ -83,19 +98,31 @@
             }
             pending = true;
             say('Turning the camera on…');
-            // A phone opens on its back camera; a computer on whatever it has. Flip swaps them. The person's saved
-            // camera choices are read, never changed, here.
-            return CORE.openCamera({ mode: 'camera_only', video: true, audio: false, facing: facing, lens: 'main', resolution: '1440', aspect: '4:3' }).then(function (s) {
+            var ask = typeof AbortController === 'function' ? new AbortController() : null;
+            asking = ask;
+            // A phone opens on its back camera; a computer on whatever it has. Flip swaps them. The person's saved camera
+            // choices are neither read nor changed here: the app asks for its own (back first, 4:3 at 1920 × 1440).
+            var options = { mode: 'camera_only', video: true, audio: false, facing: facing, lens: 'main', resolution: '1440', aspect: '4:3' };
+            if (ask) options.signal = ask.signal;
+            return CORE.openCamera(options).then(function (s) {
                 if (seq !== opening) { release(s); return false; }
                 stream = s;
                 video.srcObject = s;
                 var track = s.getVideoTracks()[0];
                 var settings = track && track.getSettings ? track.getSettings() : {};
                 root.dataset.facing = settings.facingMode || (facing === 'user' ? 'user' : 'environment');
-                return Promise.resolve(video.play()).catch(function () { /* a muted preview may wait for a tap */ }).then(function () { return true; });
+                // The camera is on only once its picture shows: a preview that does not play is not a camera on.
+                return Promise.resolve().then(function () { return video.play(); }).then(function () { return true; }, function () {
+                    if (seq !== opening) return false;
+                    release(s);
+                    if (stream === s) stream = null;
+                    video.srcObject = null;
+                    throw previewFailed();
+                });
             }).then(function (ok) {
                 if (seq !== opening) return false;
                 pending = false;
+                if (asking === ask) asking = null;
                 if (!ok) return false;
                 shootBtn.disabled = false;
                 root.dataset.state = 'on';
@@ -104,8 +131,11 @@
             }).catch(function (err) {
                 if (seq !== opening) return false;
                 pending = false;
+                if (asking === ask) asking = null;
                 root.dataset.state = 'off';
-                say(CORE.explain(err, 'camera_only', 'Or pick a picture instead.'));
+                say(err && err.name === 'PreviewError'
+                    ? err.message + ' Press Turn on the camera to try again, or pick a picture instead.'
+                    : CORE.explain(err, 'camera_only', 'Or pick a picture instead.'));
                 return false;
             });
         }
@@ -384,7 +414,7 @@
             upload(f, f.type, 'none');
             fileInput.value = '';
         });
-        stopCamera = function () { opening++; pending = false; release(stream); stream = null; root.dataset.state = 'off'; leaveLive(); };
+        stopCamera = function () { opening++; pending = false; cancelAsking(); release(stream); stream = null; root.dataset.state = 'off'; leaveLive(); };
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire); else wire();
     document.addEventListener('ov:boost:load', wire);

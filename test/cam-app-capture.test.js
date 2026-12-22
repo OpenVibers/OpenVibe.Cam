@@ -15,7 +15,16 @@ const harness = require('openvibe-shared/browser-harness');
 const core = require('../public/embed/ov-camera.js');
 
 const SYNTHETIC = `(() => {
-  window.__gum = []; window.__tracks = []; window.__slow = [];
+  window.__gum = []; window.__tracks = []; window.__slow = []; window.__plan = []; window.__settingsCalls = [];
+  if (location.hash === '#remote') {
+    const real = window.fetch;
+    window.fetch = function (url, o) {
+      if (!String(url).includes('/api/v1/me/camera-settings')) return real.apply(this, arguments);
+      window.__settingsCalls.push((o && o.method) || 'GET');
+      return Promise.resolve(new Response(JSON.stringify({ facing: 'environment', lens: 'cam-remote', mic: 'default', resolution: '1080', mirror: false }), { headers: { 'Content-Type': 'application/json' } }));
+    };
+  }
+  if (location.hash === '#noplay') HTMLMediaElement.prototype.play = function () { return Promise.reject(new DOMException('no', 'NotAllowedError')); };
   if (location.hash === '#nomedia') { Object.defineProperty(Navigator.prototype, 'mediaDevices', { configurable: true, get: () => undefined }); return; }
   const make = () => {
     const c = document.createElement('canvas'); c.width = 64; c.height = 48;
@@ -24,14 +33,20 @@ const SYNTHETIC = `(() => {
   };
   Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { configurable: true, value: (c) => {
     window.__gum.push(JSON.parse(JSON.stringify(c || {})));
-    const want = window.__want || 'ok';
+    const want = window.__plan.length ? window.__plan.shift() : (window.__want || 'ok');
     if (want === 'denied') return Promise.reject(new DOMException('no', 'NotAllowedError'));
     if (want === 'busy') return Promise.reject(new DOMException('busy', 'NotReadableError'));
     if (want === 'none') return Promise.reject(new DOMException('none', 'NotFoundError'));
-    if (want === 'slow') return new Promise((r) => window.__slow.push(() => r(make())));
+    if (want === 'exactonly' && !(c && c.video && c.video.facingMode && c.video.facingMode.exact)) return Promise.reject(new DOMException('no', 'OverconstrainedError'));
+    if (want === 'slow') return new Promise((r, j) => { const ok = () => r(make()); ok.fail = (name) => j(new DOMException(name, name)); window.__slow.push(ok); });
     return Promise.resolve(make());
   } });
 })();`;
+
+// The core loaded ahead of a press (as a second camera on the page would), so a test can watch it and shorten its limit.
+const PRELOAD = (setup = '') => `new Promise((resolve, reject) => {
+  const tag = document.createElement('script'); tag.src = '/shared/ov-capture.js'; tag.onload = resolve; tag.onerror = reject; document.head.appendChild(tag);
+}).then(() => { window.__gaveUp = 0; OVCapture.on('gave-up', () => { window.__gaveUp++; }); ${setup}; return true; })`;
 
 (async () => {
     await check('cam.js asks the shared core for the camera, never getUserMedia itself', async () => {
@@ -100,7 +115,8 @@ const SYNTHETIC = `(() => {
             });
         }
 
-        for (const [want, words] of [['denied', /^Your browser said no to the camera\./], ['busy', /^Another app is using your camera\./], ['none', /^No camera found\. .*Or pick a picture instead\.$/]]) {
+        // Every way it cannot open ends with the page's own way out, the picture picker (denied and busy too).
+        for (const [want, words] of [['denied', /^Your browser said no to the camera\. .*Or pick a picture instead\.$/], ['busy', /^Another app is using your camera\. .*Or pick a picture instead\.$/], ['none', /^No camera found\. .*Or pick a picture instead\.$/]]) {
             await check(`${want}: the core's plain words, the camera stays off`, async () => {
                 const page = await open();
                 try {
@@ -140,6 +156,101 @@ const SYNTHETIC = `(() => {
                 await page.evaluate("window.dispatchEvent(new Event('pagehide')); window.__slow[2]()");
                 await harness.eventually(async () => assert.strictEqual(await page.evaluate('window.__tracks.length'), 3));
                 await harness.eventually(async () => assert.ok(await page.evaluate("window.__tracks.every((x) => x.readyState === 'ended')"), 'the late camera is turned off'));
+                assert.strictEqual(await page.camState(), 'off');
+            } finally { await page.done(); }
+        });
+
+        await check('a second press, a flip and leaving cancel the request in flight: nothing more is asked, its late camera goes off', async () => {
+            const page = await open();
+            try {
+                await page.evaluate(PRELOAD());
+                await page.evaluate("window.__want = 'slow'");
+                await page.evaluate(click('[data-cm-start]'));
+                await harness.eventually(async () => assert.strictEqual(await page.evaluate('window.__slow.length'), 1));
+                await page.evaluate(click('[data-cm-start]'));
+                await harness.eventually(async () => assert.strictEqual(await page.evaluate('window.__gaveUp'), 1, 'the first request stops asking at once'));
+                await page.evaluate(click('[data-cm-flip]'));
+                await harness.eventually(async () => assert.strictEqual(await page.evaluate('window.__gaveUp'), 2));
+                await page.evaluate("window.dispatchEvent(new Event('pagehide'))");
+                await harness.eventually(async () => assert.strictEqual(await page.evaluate('window.__gaveUp'), 3));
+                assert.strictEqual(await page.evaluate('window.__gum.length'), 3, 'one question each, no strategy after the cancel');
+                await page.evaluate("window.__slow[0].fail('OverconstrainedError'); window.__slow[1](); window.__slow[2]()");
+                await harness.eventually(async () => assert.strictEqual(await page.evaluate('window.__tracks.length'), 2));
+                await harness.eventually(async () => assert.ok(await page.evaluate("window.__tracks.every((x) => x.readyState === 'ended')"), 'both late cameras are off'));
+                assert.strictEqual(await page.evaluate('window.__gum.length'), 3, 'a failure after the cancel asks nothing more');
+                assert.strictEqual(await page.camState(), 'off');
+            } finally { await page.done(); }
+        });
+
+        await check('a strategy that timed out and answers later has its camera turned off, whether the next one opened or none did', async () => {
+            const page = await open();
+            try {
+                await page.evaluate(PRELOAD("OVCapture.use('timeoutMs', 150)"));
+                await page.evaluate("window.__plan = ['slow', 'ok']");
+                await page.evaluate(click('[data-cm-start]'));
+                await harness.eventually(async () => assert.strictEqual(await page.camState(), 'on'));
+                await page.evaluate('window.__slow[0]()');
+                await harness.eventually(async () => assert.deepStrictEqual(await page.evaluate('window.__tracks.map((x) => x.readyState)'), ['live', 'ended'], 'the camera shown stays on, the late one goes off'));
+                await page.evaluate("window.__want = 'slow'");
+                await page.evaluate(click('[data-cm-flip]'));
+                await harness.eventually(async () => assert.match(await page.status(), /^Your browser didn't answer\. .*Or pick a picture instead\.$/), { timeout: 8000 });
+                assert.strictEqual(await page.camState(), 'off');
+                const asked = await page.evaluate('window.__slow.length');
+                assert.ok(asked >= 3, `every strategy asked (${asked})`);
+                await page.evaluate('window.__slow.slice(1).forEach((ok) => ok())');
+                await harness.eventually(async () => assert.strictEqual(await page.evaluate('window.__tracks.length'), 2 + asked - 1));
+                await harness.eventually(async () => assert.ok(await page.evaluate("window.__tracks.every((x) => x.readyState === 'ended')"), 'every late camera is off'));
+            } finally { await page.done(); }
+        });
+
+        await check('opening the camera neither syncs nor saves the person\'s camera settings', async () => {
+            const page = await open({ hash: '#remote' });
+            try {
+                const saved = JSON.stringify({ facing: 'user', lens: 'cam-x', resolution: '720' });
+                await page.evaluate(`localStorage.setItem('ov_capture_settings', ${JSON.stringify(saved)})`);
+                await page.evaluate(click('[data-cm-start]'));
+                await harness.eventually(async () => assert.strictEqual(await page.camState(), 'on'));
+                await page.evaluate(click('[data-cm-flip]'));
+                await harness.eventually(async () => assert.strictEqual((await page.evaluate('window.__gum')).slice(-1)[0].video.facingMode.ideal, 'user'));
+                await harness.eventually(async () => assert.strictEqual(await page.camState(), 'on'));
+                assert.strictEqual(await page.evaluate("localStorage.getItem('ov_capture_settings')"), saved, 'facing, lens and resolution as they were');
+                assert.deepStrictEqual(await page.evaluate('window.__settingsCalls'), [], 'Cam\'s camera settings neither read nor written');
+            } finally { await page.done(); }
+        });
+
+        await check('4:3 holds on the fallback that asks for the side exactly, and when another Cam wrapper came first', async () => {
+            const page = await open();
+            try {
+                await page.evaluate(PRELOAD('OVCapture.__ovCamExact = true'));
+                await page.evaluate("window.__want = 'exactonly'");
+                await page.evaluate(click('[data-cm-start]'));
+                await harness.eventually(async () => assert.strictEqual(await page.camState(), 'on'));
+                const asked = await page.evaluate('window.__gum');
+                assert.deepStrictEqual(asked[0].video.width, { ideal: 1920 }, 'the first ask is 4:3');
+                assert.deepStrictEqual(asked.slice(-1)[0], { video: { facingMode: { exact: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false });
+            } finally { await page.done(); }
+        });
+
+        await check('a preview that does not play is not a camera on: it is turned off, and a picture is offered', async () => {
+            const page = await open({ hash: '#noplay' });
+            try {
+                await page.evaluate(click('[data-cm-start]'));
+                await harness.eventually(async () => assert.match(await page.status(), /did not show\. .*or pick a picture instead\.$/));
+                assert.strictEqual(await page.camState(), 'off');
+                assert.ok(await page.evaluate("window.__tracks.length === 1 && window.__tracks[0].readyState === 'ended'"), 'its camera is off');
+            } finally { await page.done(); }
+        });
+
+        await check('a page shown again after pagehide (the back/forward cache) still turns its camera off when left', async () => {
+            const page = await open();
+            try {
+                await page.evaluate(click('[data-cm-start]'));
+                await harness.eventually(async () => assert.strictEqual(await page.camState(), 'on'));
+                await page.evaluate("window.dispatchEvent(new Event('pagehide'))");
+                await page.evaluate(click('[data-cm-start]'));
+                await harness.eventually(async () => assert.strictEqual(await page.camState(), 'on'));
+                await page.evaluate("window.dispatchEvent(new Event('pagehide'))");
+                assert.ok(await page.evaluate("window.__tracks.length === 2 && window.__tracks.every((x) => x.readyState === 'ended')"), 'both cameras are off');
                 assert.strictEqual(await page.camState(), 'off');
             } finally { await page.done(); }
         });
