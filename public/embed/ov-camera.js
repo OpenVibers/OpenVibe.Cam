@@ -60,6 +60,10 @@
                     delete rest.deviceId;
                     constraints.video = { ...rest, deviceId: { exact: o.lens } };
                 }
+                // The camera app's photos are 4:3, as a phone camera's are (1920 × 1440 at 1440).
+                if (constraints.video && o.aspect === '4:3' && constraints.video.height && constraints.video.height.ideal) {
+                    constraints.video = { ...constraints.video, width: { ideal: Math.round(constraints.video.height.ideal * 4 / 3) } };
+                }
                 return constraints;
             });
             core.__ovCamExact = true;
@@ -187,6 +191,22 @@
             } catch (e) { /* fall back to the error's own words */ }
         }
         return (err && err.message) || 'The camera could not be started. Pick a picture instead.';
+    }
+
+    /** The camera app's door to the same core (public/js/cam.js): one camera, opened only when the person asks. */
+    function openCamera(options) {
+        return loadCapture().then(function (core) { return core.open(options || {}); });
+    }
+
+    /** What went wrong, in the core's plain words, ending with the page's own way out (`instead`). */
+    function explain(err, mode, instead) {
+        if (capture && typeof capture.explain === 'function') {
+            try {
+                var said = capture.explain(err, mode || 'camera_only', { instead: instead });
+                if (said && said.title) return [said.title + '.'].concat(said.steps || []).join(' ');
+            } catch (e) { /* fall back to the error's own words */ }
+        }
+        return ((err && err.message) || 'The camera could not be started.') + (instead ? ' ' + instead : '');
     }
 
     /** "none, mono, WARM" → ['none','mono','warm']; unknown names and duplicates are dropped, empty → ['none']. */
@@ -812,6 +832,8 @@
         filterLabel: filterLabel,
         drawTo: drawTo,
         toBlob: toBlob,
+        openCamera: openCamera,
+        explain: explain,
         isSameOrigin: isSameOrigin,
         version: '1.0.0',
         define: function () { if (root) define(root); }

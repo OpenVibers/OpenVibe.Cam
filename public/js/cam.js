@@ -4,8 +4,8 @@
 (function () {
     'use strict';
 
-    // One source for the filters and the canvas capture: the <ov-camera> element in public/embed/ov-camera.js.
-    // The layout loads that file before this one, so the app and an embed cannot drift apart.
+    // One source for the filters, the canvas capture and opening the camera: the <ov-camera> element in
+    // public/embed/ov-camera.js. The layout loads that file before this one, so the app and an embed cannot drift apart.
     var CORE = window.OVCameraCore || null;
     var FILTERS = (CORE && CORE.FILTERS) || {
         none: 'none',
@@ -67,28 +67,45 @@
 
         function say(text) { if (statusEl) statusEl.textContent = text; }
 
+        // The camera opens through OpenVibe's shared capture core, served from this site's own /shared (the same one
+        // <ov-camera> and Live use), and only when the person presses a button. A request that went stale while the
+        // browser was asking (flip, a second press, leaving the page) has its camera turned off as soon as it arrives.
+        var opening = 0;
+        var pending = false;
+        function release(s) { if (s) s.getTracks().forEach(function (t) { t.stop(); }); }
         function start() {
-            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                say('This browser has no camera input. Pick a picture instead.');
+            var seq = ++opening;
+            release(stream);
+            stream = null;
+            if (!CORE || typeof CORE.openCamera !== 'function') {
+                say('The camera code did not load. Reload the page, or pick a picture instead.');
                 return Promise.resolve(false);
             }
-            if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
-            // A phone opens on its back camera; a computer on whatever it has. Flip swaps them.
-            return navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1440 } }, audio: false }).then(function (s) {
+            pending = true;
+            say('Turning the camera on…');
+            // A phone opens on its back camera; a computer on whatever it has. Flip swaps them. The person's saved
+            // camera choices are read, never changed, here.
+            return CORE.openCamera({ mode: 'camera_only', video: true, audio: false, facing: facing, lens: 'main', resolution: '1440', aspect: '4:3' }).then(function (s) {
+                if (seq !== opening) { release(s); return false; }
                 stream = s;
                 video.srcObject = s;
                 var track = s.getVideoTracks()[0];
                 var settings = track && track.getSettings ? track.getSettings() : {};
                 root.dataset.facing = settings.facingMode || (facing === 'user' ? 'user' : 'environment');
-                return video.play();
-            }).then(function () {
+                return Promise.resolve(video.play()).catch(function () { /* a muted preview may wait for a tap */ }).then(function () { return true; });
+            }).then(function (ok) {
+                if (seq !== opening) return false;
+                pending = false;
+                if (!ok) return false;
                 shootBtn.disabled = false;
                 root.dataset.state = 'on';
                 say('The camera is on. Nothing is recorded.');
                 return true;
-            }).catch(function () {
+            }).catch(function (err) {
+                if (seq !== opening) return false;
+                pending = false;
                 root.dataset.state = 'off';
-                say('The camera was not allowed. Allow it in the browser, or pick a picture.');
+                say(CORE.explain(err, 'camera_only', 'Or pick a picture instead.'));
                 return false;
             });
         }
@@ -197,7 +214,7 @@
         function shoot() {
             if (mode === 'live') { takeStill(); return; }
             // The shutter turns the camera on when it is off, like opening a phone camera.
-            if (!stream) { start(); return; }
+            if (!stream) { if (!pending) start(); return; }
             var n = parseInt(timerSel.value, 10) || 0;
             if (n > 0) countdown(n); else if (mode === 'burst') burst(); else snap();
         }
@@ -211,7 +228,7 @@
         startBtn.addEventListener('click', start);
         shootBtn.disabled = false;
         shootBtn.addEventListener('click', shoot);
-        if (flipBtn) flipBtn.addEventListener('click', function () { facing = facing === 'user' ? 'environment' : 'user'; if (stream) start(); });
+        if (flipBtn) flipBtn.addEventListener('click', function () { facing = facing === 'user' ? 'environment' : 'user'; if (stream || pending) start(); });
         if (timerBtn) timerBtn.addEventListener('click', function () {
             var steps = ['0', '3', '5', '10'];
             var next = steps[(steps.indexOf(timerSel.value) + 1) % steps.length];
@@ -367,7 +384,7 @@
             upload(f, f.type, 'none');
             fileInput.value = '';
         });
-        stopCamera = function () { if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; leaveLive(); };
+        stopCamera = function () { opening++; pending = false; release(stream); stream = null; root.dataset.state = 'off'; leaveLive(); };
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire); else wire();
     document.addEventListener('ov:boost:load', wire);
