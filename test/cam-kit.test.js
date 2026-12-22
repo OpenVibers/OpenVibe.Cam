@@ -80,3 +80,7 @@ console.log('cam-kit API shape and standalone script: ok');
     assert.strictEqual(calls.gum.video.facingMode.exact, 'environment', 'the side is asked for exactly');
     console.log('cam-kit fake OVCapture: all opens through the shared core');
 })().catch((err) => { console.error(err && err.stack ? err.stack : err); process.exitCode = 1; });
+
+assert(/function mime\(silent\)/.test(source), 'trim export can pick a silent mime');
+assert(/\.replace\('\.opus', ''\)/.test(source), 'silent mime drops the sound codec');
+assert(/No video was recorded[\s\S]{0,80}classList\.remove\('recording'\)/.test(source) || /classList\.remove\('recording'\)[\s\S]{0,80}No video was recorded/.test(source), 'empty recording clears the shutter recording class');
