@@ -63,6 +63,9 @@ function renderPage(o) {
         loginUrl: '/auth/login?next={path}',
         logoutUrl: '/auth/logout?next={path}',
         notificationsRealtime: true,
+        // TV mode (plan 178): lets a browser opt in with ?tv=1 (?tv=0 ends it). Only then does the shared navbar load
+        // ov-tv.js (arrow-key focus for a remote, text read from across a room); phones and desktops load nothing new.
+        tv: true,
     };
     const footer = { service: 'cam', variant: 'full', mount: '#ov-footer', brandName: SITE_NAME };
     const account = signedIn
