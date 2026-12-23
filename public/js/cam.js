@@ -90,6 +90,24 @@
         // A camera is on only once a picture has arrived: playing is not enough, the first frame must be decoded (it has a
         // size). Until then the shutter saves nothing. A frame that never comes is a preview that did not show.
         function hasFrame() { return video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0; }
+        function live(s) { return !!s && s.getVideoTracks().some(function (t) { return t.readyState === 'live'; }); }
+        // A camera the browser ends while it is on (the permission withdrawn, another app takes it, it is unplugged) is a
+        // camera off: the preview keeps its last picture, and the shutter must not save that frozen picture as a photo.
+        function watchEnd(s, seq) {
+            s.getVideoTracks().forEach(function (t) {
+                t.addEventListener('ended', function () {
+                    if (seq !== opening || stream !== s || live(s)) return;
+                    opening++;
+                    pending = false;
+                    cancelAsking();
+                    release(s);
+                    stream = null;
+                    video.srcObject = null;
+                    root.dataset.state = 'off';
+                    say('The camera stopped. Press Turn on the camera to use it again, or pick a picture instead.');
+                });
+            });
+        }
         function whenFrame() {
             if (hasFrame()) return Promise.resolve(true);
             return new Promise(function (resolve) {
@@ -127,6 +145,7 @@
                 if (seq !== opening) { release(s); return false; }
                 stream = s;
                 video.srcObject = s;
+                watchEnd(s, seq);
                 var track = s.getVideoTracks()[0];
                 var settings = track && track.getSettings ? track.getSettings() : {};
                 root.dataset.facing = settings.facingMode || (facing === 'user' ? 'user' : 'environment');
@@ -260,6 +279,7 @@
         function ready() {
             if (pending) { say('The camera is still turning on. Take the photo when its picture shows.'); return false; }
             if (!stream) { say('Turn the camera on first.'); return false; }
+            if (!live(stream)) { say('The camera stopped. Press Turn on the camera to use it again, or pick a picture instead.'); return false; }
             if (!hasFrame()) { say('The camera has no picture yet. Try again in a moment.'); return false; }
             return true;
         }
@@ -281,7 +301,7 @@
             if (mode === 'live') { takeStill(); return; }
             // The shutter turns the camera on when it is off, like opening a phone camera.
             if (pending) { ready(); return; }
-            if (!stream) { start(); return; }
+            if (!live(stream)) { start(); return; }
             var n = parseInt(timerSel.value, 10) || 0;
             if (n > 0) countdown(n); else if (mode === 'burst') burst(); else snap();
         }

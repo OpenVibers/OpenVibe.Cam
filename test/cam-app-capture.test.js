@@ -81,11 +81,14 @@ const PRELOAD = (setup = '') => `new Promise((resolve, reject) => {
     const t = await boot();
     const browser = await harness.launch({ bin });
     const shotsDir = process.env.CAM_SHOTS_DIR || '';
-    async function open({ width = 390, theme = 'paper', hash = '', missingCore = false } = {}) {
+    async function open({ width = 390, theme = 'paper', hash = '', missingCore = false, stallCore = 0 } = {}) {
         const context = await browser.newContext();
         const page = await harness.openPage(browser, context, { width, height: width < 700 ? 844 : 900 });
         page.away = [];
+        page.stalled = [];
         page.on('Fetch.requestPaused', (p) => {
+            // stallCore: that many requests for the core get no answer at all (a network that hangs), the next ones load.
+            if (stallCore > 0 && p.request.url.includes('/shared/ov-capture.js')) { stallCore--; page.stalled.push(p.requestId); return; }
             const mine = p.request.url.startsWith(t.base) && !(missingCore && p.request.url.includes('/shared/ov-capture.js'));
             if (!mine) page.away.push(p.request.url);
             page.send(mine ? 'Fetch.continueRequest' : 'Fetch.failRequest', mine ? { requestId: p.requestId } : { requestId: p.requestId, errorReason: 'BlockedByClient' }).catch(() => {});
@@ -318,6 +321,47 @@ const PRELOAD = (setup = '') => `new Promise((resolve, reject) => {
                 assert.strictEqual(await page.camState(), 'off');
                 await page.evaluate(click('[data-cm-shoot]'));
                 await harness.eventually(async () => assert.strictEqual(await page.camState(), 'on'));
+            } finally { await page.done(); }
+        });
+
+        await check('a camera the browser ends while on (permission withdrawn, taken by another app) is off: its frozen picture is never saved', async () => {
+            const page = await open();
+            try {
+                await page.evaluate(click('[data-cm-start]'));
+                await harness.eventually(async () => assert.strictEqual(await page.camState(), 'on'));
+                await page.evaluate("(() => { const t = document.querySelector('video').srcObject.getVideoTracks()[0]; t.stop(); t.dispatchEvent(new Event('ended')); })()");
+                assert.strictEqual(await page.camState(), 'off');
+                assert.match(await page.status(), /^The camera stopped\. .*or pick a picture instead\.$/);
+                assert.strictEqual(await page.evaluate("document.querySelector('video').srcObject"), null, 'no frozen picture left on the preview');
+                await page.evaluate(click('[data-cm-shoot]'));
+                await harness.eventually(async () => assert.strictEqual(await page.camState(), 'on'));
+                assert.strictEqual(await page.evaluate('window.__gum.length'), 2, 'the shutter asks for the camera again');
+                assert.deepStrictEqual(await page.evaluate('window.__uploads'), [], 'the frozen picture was not saved');
+                // Ended without an event (some browsers say nothing): the shutter still sees it and asks again.
+                await page.evaluate("document.querySelector('video').srcObject.getVideoTracks()[0].stop()");
+                await page.evaluate(click('[data-cm-shoot]'));
+                await harness.eventually(async () => assert.strictEqual(await page.evaluate('window.__gum.length'), 3));
+                await harness.eventually(async () => assert.strictEqual(await page.camState(), 'on'));
+                assert.deepStrictEqual(await page.evaluate('window.__uploads'), [], 'nothing saved from the ended camera');
+                await page.evaluate(click('[data-cm-shoot]'));
+                await harness.eventually(async () => assert.deepStrictEqual(await page.evaluate('window.__uploads'), [[64, 48]]));
+            } finally { await page.done(); }
+        });
+
+        await check('a core that never answers is given up: the page says so, and the next press loads it and opens the camera', async () => {
+            const page = await open({ stallCore: 1 });
+            try {
+                // The load limit (15 s) passes at once, the first time only.
+                await page.evaluate("window.__realSetTimeout = window.setTimeout; window.__once = true; window.setTimeout = (f, ms, ...a) => window.__realSetTimeout(f, ms === 15000 && window.__once ? (window.__once = false, 0) : ms, ...a)");
+                await page.evaluate(click('[data-cm-start]'));
+                await harness.eventually(async () => assert.match(await page.status(), /did not load\. Reload the page, then try again\. Or pick a picture instead\.$/));
+                assert.strictEqual(await page.camState(), 'off');
+                assert.strictEqual(page.stalled.length, 1);
+                assert.deepStrictEqual(await page.evaluate('window.__gum'), [], 'nothing asked without the core');
+                await page.evaluate(click('[data-cm-start]'));
+                await harness.eventually(async () => assert.strictEqual(await page.camState(), 'on'));
+                assert.strictEqual(await page.evaluate('window.__gum.length'), 1);
+                assert.ok(page.state.urls.some((u) => u.startsWith(`${t.base}/shared/ov-capture.js?try=`)), 'the second try asks for its own copy');
             } finally { await page.done(); }
         });
 

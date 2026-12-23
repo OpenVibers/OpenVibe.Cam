@@ -38,6 +38,10 @@
     var DEFAULT_SRC = 'https://openvibe.cam/embed/ov-camera.js';
     var SCRIPT_ORIGIN = null;
     var CAPTURE_PATH = '/shared/ov-capture.js';
+    // A load of the core that gets no answer (a network that hangs) ends here, so the next press asks again. The browser
+    // shares a request still in flight with a second one for the same address, so a later try asks for its own.
+    var CORE_LOAD_MS = 15000;
+    var coreTries = 0;
     var capture = null;
     var capturePending = null;
     var corePending = null;
@@ -244,11 +248,21 @@
         }
         var src = root ? captureSrc() : '';
         if (!src || !root.document || !root.document.createElement) return Promise.reject(new Error('The camera needs this page\'s address.'));
+        coreTries++;
+        if (coreTries > 1) src += (src.indexOf('?') < 0 ? '?' : '&') + 'try=' + coreTries;
         corePending = new Promise(function (resolve, reject) {
             var tag = root.document.createElement('script');
             tag.src = src;
             tag.async = true;
+            var over = false;
+            var timer = root.setTimeout ? root.setTimeout(function () {
+                over = true;
+                if (tag.remove) tag.remove();
+                reject(new Error('The camera code did not load. Reload the page, then try again.'));
+            }, CORE_LOAD_MS) : null;
             tag.addEventListener('load', function () {
+                if (timer) root.clearTimeout(timer);
+                if (over) return;
                 if (root.OVCapture && typeof root.OVCapture.open === 'function') {
                     capture = install(root.OVCapture);
                     resolve(capture);
@@ -258,6 +272,7 @@
                 }
             });
             tag.addEventListener('error', function () {
+                if (timer) root.clearTimeout(timer);
                 if (tag.remove) tag.remove();
                 reject(new Error('The camera code did not load. Reload the page, then try again.'));
             });
