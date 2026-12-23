@@ -44,8 +44,10 @@ const SYNTHETIC = `(() => {
   if (location.hash === '#noplay') HTMLMediaElement.prototype.play = function () { return Promise.reject(new DOMException('no', 'NotAllowedError')); };
   if (location.hash === '#nomedia') { Object.defineProperty(Navigator.prototype, 'mediaDevices', { configurable: true, get: () => undefined }); return; }
   const make = () => {
-    // #wide is the generic camera a browser falls back to: 16:9 (128 x 72) instead of the 4:3 asked for.
-    const W = location.hash === '#wide' ? 128 : 64, H = location.hash === '#wide' ? 72 : 48;
+    // #wide is the generic camera a browser falls back to: 16:9 (128 x 72) instead of the 4:3 asked for. #tall is a phone
+    // held upright, whose camera hands its picture over standing (48 x 64, 3:4), and #tallwide its 9:16 fallback (72 x 128).
+    const SIZES = { '#wide': [128, 72], '#tall': [48, 64], '#tallwide': [72, 128] };
+    const [W, H] = SIZES[location.hash] || [64, 48];
     const c = document.createElement('canvas'); c.width = W; c.height = H;
     const g = c.getContext('2d'); g.fillStyle = '#4a8'; g.fillRect(0, 0, W, H);
     const s = c.captureStream(5); s.getTracks().forEach((t) => window.__tracks.push(t)); return s;
@@ -374,6 +376,20 @@ const PRELOAD = (setup = '') => `new Promise((resolve, reject) => {
                 await harness.eventually(async () => assert.deepStrictEqual(await page.evaluate('window.__uploads'), [[96, 72]]));
             } finally { await page.done(); }
         });
+
+        // A phone held upright frames a standing picture on a standing viewfinder; its photo is 3:4, as a phone camera's
+        // is, never a 4:3 strip cut across the middle of it (that cut away the top and bottom the person framed).
+        for (const [hash, size] of [['#tall', [48, 64]], ['#tallwide', [72, 96]]]) {
+            await check(`a camera held upright (${hash.slice(1)}) is saved standing at 3:4, not cut to a 4:3 strip`, async () => {
+                const page = await open({ hash });
+                try {
+                    await page.evaluate(click('[data-cm-start]'));
+                    await harness.eventually(async () => assert.strictEqual(await page.camState(), 'on'));
+                    await page.evaluate(click('[data-cm-shoot]'));
+                    await harness.eventually(async () => assert.deepStrictEqual(await page.evaluate('window.__uploads'), [size]));
+                } finally { await page.done(); }
+            });
+        }
     } finally {
         await browser.close();
         await t.close();

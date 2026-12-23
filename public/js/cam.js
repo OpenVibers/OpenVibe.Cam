@@ -194,15 +194,19 @@
             if (navigator.vibrate) { try { navigator.vibrate(12); } catch (e) { /* not every browser */ } }
         }
 
-        // A photo from this app is 4:3, as the viewfinder shows it. A camera that gave another shape (the generic 1280 × 720
-        // a browser hands over when it could not be asked for 4:3) is cut to 4:3 from the middle, as the viewfinder cuts it,
-        // never saved 16:9. Called only with a frame on the video.
+        // A photo from this app is 4:3 lying down and 3:4 standing, as a phone camera's are. A camera that gave another
+        // shape (the generic 1280 × 720 a browser hands over when it could not be asked for 4:3, or 720 × 1280 on a phone
+        // held upright) is cut to that shape from the middle, never saved 16:9. A standing picture stays standing: cutting
+        // it to a 4:3 strip lost the top and bottom the person framed on the phone's standing viewfinder. Called only with a
+        // frame on the video.
         function drawFiltered() {
             var vw = video.videoWidth;
             var vh = video.videoHeight;
             var sw = vw;
             var sh = vh;
-            if (vw * 3 > vh * 4) sw = Math.round(vh * 4 / 3); else if (vw * 3 < vh * 4) sh = Math.round(vw * 3 / 4);
+            var long = vw >= vh ? 4 : 3;
+            var short = vw >= vh ? 3 : 4;
+            if (vw * short > vh * long) sw = Math.round(vh * long / short); else if (vw * short < vh * long) sh = Math.round(vw * short / long);
             var sx = Math.round((vw - sw) / 2);
             var sy = Math.round((vh - sh) / 2);
             canvas.width = sw;
