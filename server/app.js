@@ -38,6 +38,7 @@ const { createNetworkSender } = require('openvibe-sdk/account-data');
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const VERSION = require('../package.json').version;
 const { createHttpTelemetry } = require('openvibe-sdk/service');
+const { forService } = require('openvibe-sdk/analytics');
 const { createPgTelemetrySink } = require('openvibe-sdk/telemetry');
 
 /**
@@ -104,6 +105,15 @@ async function createApp(opts = {}) {
         crossOriginResourcePolicy: { policy: 'same-site' },
         referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
     }));
+    // Request analytics (openvibe-sdk forService) to Network's ingest, mounted before the routes. Null, and nothing
+    // mounted, without ANALYTICS_INGEST_URL, in a restore drill, or with a credential or the visitor key missing.
+    // mounts: the prefixes the routers below are mounted at (the API and the sign-in routes).
+    ctx.traffic = forService({
+        service: 'OpenVibe.Cam', baseUrl: config.baseUrl, networkUrl: config.networkInternalUrl,
+        clientId: config.oauth.clientId, clientSecret: config.oauth.clientSecret,
+        mounts: ['/api/v1', '/auth'], drill: config.drill, fetch: fetchImpl, log,
+    });
+    if (ctx.traffic) app.use(ctx.traffic);
     // The camera app is same-origin only; there is no microphone in v1.
     app.use((_req, res, next) => { res.set('Permissions-Policy', 'camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=()'); next(); });
     app.use(cookieParser());
