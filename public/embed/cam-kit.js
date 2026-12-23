@@ -229,9 +229,11 @@
         return !!(nav.mediaDevices && nav.mediaDevices.getUserMedia && (mode === 'photo' || win.MediaRecorder));
     }
 
-    function mime() {
+    function mime(silent) {
         if (!win.MediaRecorder) return '';
-        return ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'].find(function (type) {
+        var types = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
+        if (silent) types = types.map(function (type) { return type.replace(',opus', ''); });
+        return types.find(function (type) {
             return win.MediaRecorder.isTypeSupported && win.MediaRecorder.isTypeSupported(type);
         }) || '';
     }
@@ -389,7 +391,7 @@
                 stopped.stop().then(function (recorded) {
                     if (recorder === stopped) recorder = null;
                     if (done || phase !== 'stopping') return;
-                    if (!recorded || !recorded.size) { phase = 'ready'; say('No video was recorded. Try again.'); return; }
+                    if (!recorded || !recorded.size) { phase = 'ready'; $('.shutter').classList.remove('recording'); say('No video was recorded. Try again.'); return; }
                     showReview(recorded, stopped.seconds());
                 }).catch(function (err) {
                     if (recorder === stopped) recorder = null;
@@ -437,7 +439,7 @@
                 });
                 var captured = reviewVideo.captureStream();
                 if (!captured.getVideoTracks().length) throw new Error('This browser cannot export a trimmed clip.');
-                var pieces = [], type = mime(), cutter = new win.MediaRecorder(captured, type ? { mimeType: type } : undefined);
+                var pieces = [], silent = !captured.getAudioTracks().length, type = mime(silent), cutter = new win.MediaRecorder(captured, type ? { mimeType: type } : undefined);
                 var output = new Promise(function (resolveCut, rejectCut) {
                     cutter.ondataavailable = function (event) { if (event.data && event.data.size) pieces.push(event.data); };
                     cutter.onerror = function () { rejectCut(new Error('The trim could not be exported.')); };
