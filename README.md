@@ -260,7 +260,7 @@ AGPL-3.0-only. See [LICENSE](LICENSE).
 <!-- versions:start -->
 - openvibe-contracts: v0.493.0
 - openvibe-sdk: v0.242.0
-- openvibe-shared: v4.502.0
+- openvibe-shared: v4.504.0
 <!-- versions:end -->
 
 ## Username cutover: camera and grant compatibility
