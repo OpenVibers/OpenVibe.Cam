@@ -38,13 +38,67 @@
     var DEFAULT_SRC = 'https://openvibe.cam/embed/ov-camera.js';
     var SCRIPT_ORIGIN = null;
     var CAPTURE_PATH = '/shared/ov-capture.js';
+    // A load of the core that gets no answer (a network that hangs) ends here, so the next press asks again. The browser
+    // shares a request still in flight with a second one for the same address, so a later try asks for its own.
+    var CORE_LOAD_MS = 15000;
+    var coreTries = 0;
     var capture = null;
     var capturePending = null;
+    var corePending = null;
     var remote = null;
 
     // ── The shared capture core, from the embedding page's own origin (never another site). ──────────────────────
     function captureSrc() {
         try { return new URL(CAPTURE_PATH, root.location.href).href; } catch (e) { return ''; }
+    }
+
+    // ── A request for a camera that nobody wants any more (12-21 review of Cam #378). The core tries its strategies in
+    // turn, each with a time limit, and keeps going after the page has moved on: a strategy that timed out could still
+    // hand over a camera later, and a flip, a second press or leaving the page left the first request asking the
+    // browser again. openCamera() gives each call a request; while one of its strategies starts (the core's 'opening'
+    // event, in the same tick as its getUserMedia), that getUserMedia is the request's. A cancelled request asks the
+    // browser nothing more, and every camera it was handed but did not return is turned off, whenever it arrives.
+    var REQUEST = '__ovCamRequest';
+    var asking = null;
+
+    function abortError(message) {
+        var text = message || 'The camera is no longer wanted.';
+        try { return new root.DOMException(text, 'AbortError'); } catch (e) { var err = new Error(text); err.name = 'AbortError'; return err; }
+    }
+
+    function stopTracks(stream, keep) {
+        if (!stream || typeof stream.getTracks !== 'function') return;
+        stream.getTracks().forEach(function (t) {
+            if (keep && keep.indexOf(t) >= 0) return;
+            try { t.stop(); } catch (e) { /* already stopped */ }
+        });
+    }
+
+    function makeRequest() {
+        var req = { live: true, streams: [], waiting: [] };
+        /** One getUserMedia for this request: refused at once when it was cancelled, turned off when it answers late. */
+        req.ask = function (call) {
+            if (!req.live) return Promise.reject(abortError());
+            return new Promise(function (resolve, reject) {
+                var wait = { reject: reject };
+                req.waiting.push(wait);
+                var forget = function () { var i = req.waiting.indexOf(wait); if (i >= 0) req.waiting.splice(i, 1); };
+                Promise.resolve().then(call).then(function (stream) {
+                    forget();
+                    if (!req.live) { stopTracks(stream); return; }
+                    req.streams.push(stream);
+                    resolve(stream);
+                }, function (err) { forget(); reject(err); });
+            });
+        };
+        /** The core answered (kept: the stream it returned) or the page gave up (kept: null): every other camera goes off. */
+        req.finish = function (kept) {
+            req.live = false;
+            var keep = kept && typeof kept.getTracks === 'function' ? kept.getTracks() : null;
+            req.streams.splice(0).forEach(function (s) { stopTracks(s, keep); });
+            req.waiting.splice(0).forEach(function (w) { w.reject(abortError()); });
+        };
+        return req;
     }
 
     /** A chosen camera is that camera, and its side is exact when its id has gone stale (Live's setup). */
@@ -64,6 +118,28 @@
             });
             core.__ovCamExact = true;
         }
+        // The camera app's photos are 4:3, as a phone camera's are (1920 × 1440 at 1440), on whichever wrapper came first
+        // (cam-kit.js and Live's set their own lens rule and the flag above).
+        if (!core.__ovCamAspect) {
+            var sized = core.use('constraints', function (o) {
+                var constraints = sized(o || {});
+                return aspectOf(o, constraints);
+            });
+            core.__ovCamAspect = true;
+        }
+        if (!core.__ovCamRequests && typeof core.on === 'function') {
+            core.on('opening', function (detail) {
+                var req = detail && detail.options ? detail.options[REQUEST] : null;
+                asking = req || null;
+                if (req) Promise.resolve().then(function () { if (asking === req) asking = null; });
+            });
+            var direct = core.use('getUserMedia', function (constraints) {
+                var req = asking;
+                if (!req) return direct(constraints);
+                return req.ask(function () { return direct(constraints); });
+            });
+            core.__ovCamRequests = true;
+        }
         var hasSide = core.strategies.list().some(function (s) { return s.name === 'side'; });
         if (!hasSide) {
             core.strategies.add({
@@ -76,14 +152,22 @@
                         throw e;
                     }
                     var height = Number(o.resolution) || 720;
-                    return c.part('getUserMedia')({
+                    return c.part('getUserMedia')(aspectOf(o, {
                         video: { facingMode: { exact: o.facing }, width: { ideal: Math.round(height * 16 / 9) }, height: { ideal: height } },
                         audio: o.mode !== 'camera_only' && o.audio !== false,
-                    });
+                    }));
                 },
             }, { before: 'basic' });
         }
         return core;
+    }
+
+    /** aspect '4:3' asks for a 4:3 picture: the width follows the height asked for. */
+    function aspectOf(o, constraints) {
+        if (o && o.aspect === '4:3' && constraints && constraints.video && constraints.video.height && constraints.video.height.ideal) {
+            constraints.video = { ...constraints.video, width: { ideal: Math.round(constraints.video.height.ideal * 4 / 3) } };
+        }
+        return constraints;
     }
 
     function settingsUrl() {
@@ -144,21 +228,41 @@
         });
     }
 
+    /** The element's core: loaded, and the person's saved choices brought from Cam's camera settings. */
     function loadCapture() {
         if (capturePending) return capturePending;
-        if (capture) return Promise.resolve(capture);
+        capturePending = loadCore().then(syncSettings).catch(function (err) {
+            capturePending = null;
+            throw err;
+        });
+        return capturePending;
+    }
+
+    /** The core alone, from this site's own /shared, with Cam's parts installed; nothing saved is read or written. */
+    function loadCore() {
+        if (corePending) return corePending;
         if (root && root.OVCapture && typeof root.OVCapture.open === 'function') {
             capture = install(root.OVCapture);
-            capturePending = syncSettings(capture);
-            return capturePending;
+            corePending = Promise.resolve(capture);
+            return corePending;
         }
         var src = root ? captureSrc() : '';
         if (!src || !root.document || !root.document.createElement) return Promise.reject(new Error('The camera needs this page\'s address.'));
-        capturePending = new Promise(function (resolve, reject) {
+        coreTries++;
+        if (coreTries > 1) src += (src.indexOf('?') < 0 ? '?' : '&') + 'try=' + coreTries;
+        corePending = new Promise(function (resolve, reject) {
             var tag = root.document.createElement('script');
             tag.src = src;
             tag.async = true;
+            var over = false;
+            var timer = root.setTimeout ? root.setTimeout(function () {
+                over = true;
+                if (tag.remove) tag.remove();
+                reject(new Error('The camera code did not load. Reload the page, then try again.'));
+            }, CORE_LOAD_MS) : null;
             tag.addEventListener('load', function () {
+                if (timer) root.clearTimeout(timer);
+                if (over) return;
                 if (root.OVCapture && typeof root.OVCapture.open === 'function') {
                     capture = install(root.OVCapture);
                     resolve(capture);
@@ -168,15 +272,16 @@
                 }
             });
             tag.addEventListener('error', function () {
+                if (timer) root.clearTimeout(timer);
                 if (tag.remove) tag.remove();
                 reject(new Error('The camera code did not load. Reload the page, then try again.'));
             });
             (root.document.head || root.document.documentElement).appendChild(tag);
-        }).then(syncSettings).catch(function (err) {
-            capturePending = null;
+        }).catch(function (err) {
+            corePending = null;
             throw err;
         });
-        return capturePending;
+        return corePending;
     }
 
     function explainedFailure(core, err, mode) {
@@ -187,6 +292,53 @@
             } catch (e) { /* fall back to the error's own words */ }
         }
         return (err && err.message) || 'The camera could not be started. Pick a picture instead.';
+    }
+
+    /**
+     * The camera app's door to the same core (public/js/cam.js): one camera, opened only when the person asks. The
+     * options are the core's, plus `signal` (an AbortSignal): aborted, the request asks the browser nothing more, and a
+     * camera that arrives for it is turned off. Every camera the core was handed but did not return (a strategy that
+     * timed out and answered later) is turned off too. The person's saved choices are neither synced nor saved here.
+     */
+    function openCamera(options) {
+        var asked = {};
+        var signal = options && options.signal ? options.signal : null;
+        Object.keys(options || {}).forEach(function (k) { if (k !== 'signal') asked[k] = options[k]; });
+        var req = makeRequest();
+        asked[REQUEST] = req;
+        if (signal && signal.aborted) return Promise.reject(abortError());
+        var onAbort = function () { req.finish(null); };
+        if (signal) signal.addEventListener('abort', onAbort);
+        var done = function () { if (signal) signal.removeEventListener('abort', onAbort); };
+        return loadCore().then(function (core) {
+            if (!req.live) throw abortError();
+            return core.open(asked);
+        }).then(function (stream) {
+            done();
+            if (!req.live) { stopTracks(stream); throw abortError(); }
+            req.finish(stream);
+            return stream;
+        }, function (err) {
+            done();
+            var wanted = req.live;
+            req.finish(null);
+            throw wanted ? err : abortError();
+        });
+    }
+
+    /** What went wrong, in the core's plain words, ending with the page's own way out (`instead`) every time. */
+    function explain(err, mode, instead) {
+        if (capture && typeof capture.explain === 'function') {
+            try {
+                var said = capture.explain(err, mode || 'camera_only', { instead: instead });
+                if (said && said.title) {
+                    var steps = (said.steps || []).slice();
+                    if (instead && steps.indexOf(instead) < 0) steps.push(instead);
+                    return [said.title + '.'].concat(steps).join(' ');
+                }
+            } catch (e) { /* fall back to the error's own words */ }
+        }
+        return ((err && err.message) || 'The camera could not be started.') + (instead ? ' ' + instead : '');
     }
 
     /** "none, mono, WARM" → ['none','mono','warm']; unknown names and duplicates are dropped, empty → ['none']. */
@@ -812,6 +964,8 @@
         filterLabel: filterLabel,
         drawTo: drawTo,
         toBlob: toBlob,
+        openCamera: openCamera,
+        explain: explain,
         isSameOrigin: isSameOrigin,
         version: '1.0.0',
         define: function () { if (root) define(root); }
