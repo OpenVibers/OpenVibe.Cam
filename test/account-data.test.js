@@ -48,7 +48,10 @@ async function startNetworkStub() {
         try {
             const missing = await uncovered(d.db, {
                 tables: TABLES,
-                exempt: {account_data_events: 'the ledger of requests itself: which export and deletion cam applied'},
+                exempt: {
+                    account_data_events: 'the ledger of requests itself: which export and deletion cam applied',
+                    'cam_events.person_id': 'a face (flp_) in the owner\'s own Vision library, never a Network account; the row is the owner\'s, exported and erased by owner',
+                },
             });
             assert.deepStrictEqual(missing, [], `a table with a person column is neither covered nor exempted: ${missing.join(', ')}`);
         } finally { await d.close(); }
