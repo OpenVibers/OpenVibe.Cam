@@ -258,7 +258,7 @@ and `/metrics` 404, a 16 MB body cap for a photo). Not deployed by this change.
 AGPL-3.0-only. See [LICENSE](LICENSE).
 
 <!-- versions:start -->
-- openvibe-contracts: v0.512.0
+- openvibe-contracts: v0.513.0
 - openvibe-sdk: v0.260.0
 - openvibe-shared: v4.549.0
 <!-- versions:end -->
